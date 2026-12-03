@@ -1,0 +1,20 @@
+# Godot 4
+godot_project/.godot/
+*.translation
+
+# Raw intermediate media & API ledgers
+assets_raw/
+*.mp4
+*.wav
+*.tmp
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# OS & Secrets
+.DS_Store
+Thumbs.db
+.env
+*.key

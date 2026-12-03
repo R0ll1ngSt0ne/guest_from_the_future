@@ -1,0 +1,60 @@
+---
+name: visual-qa-and-pr-gate
+description: >-
+  Run the mandatory 4-stage visual QA pipeline (Stages A-D), automated asset/mask/config
+  audits, native 1920x1080 live Godot Vulkan --qa-capture, independent gpt-6.2-astra
+  critique, living docs sync, and GitHub PR creation. MUST read before auditing
+  assets, presenting previews, committing, or opening a PR.
+---
+
+# Four-Stage Visual QA Gate, Living Docs & Pull Request Workflow
+
+NEVER skip a stage, NEVER show un-audited previews to the user before Stage D passes, and NEVER open a Pull Request until ALL FOUR stages return clean PASS.
+
+## Stage A — Canonical Keyframe & Asset Gate (Before Video or Godot Import)
+- Verify direct 2K lossless PNG source (never `.jpg`-compressing subagents) anchored to `docs/reference_art/char_*.png`.
+- Verify multi-character/prop cutscene Frame 0 is pixel-composited at exact live-engine world coordinates and scale ratios.
+- Verify Omni mode matches clip type (`loop=True`: `[F0, F0]`; `loop=False`: `[F0]` only; surgical bridge splice: `[F_start, F_end]`).
+- Visually inspect static props/overlays at 200% zoom for symmetry, lighting warmth, hardware uniformity, and clean alpha.
+
+## Stage B — Post-Omni Extraction & `1:1` In-Scene 1080p Proportion Gate
+- **NEVER audit isolated dark-slate contact sheets alone** (they hide 1.5x–2x prop/creature bloat and occluder leaks).
+- Composite key extracted frames `1:1` directly onto `*_1080p.png` + `*_fg_*.png` alongside live-scale scene rulers BEFORE wiring into GDScript.
+- Audit BOTH the 6-frame contact sheet (`F00..F_end`) AND the `1:1` 1080p composite via `game_pipeline.openai_vision_qa_critic()` (`gpt-6.2-astra`, `reasoning_effort="high"`) side-by-side with `docs/reference_art/char_*.png`.
+- Verify: exact face/hair/costume on-model fidelity, relative scale proportions, strict limb/hand/prop counts, zero chroma halo (`rem_green == 0`), and 400% edge smoothness parity vs the canonical idle atlas. Re-roll or re-matte immediately on any `NEEDS_FIX`.
+
+## Stage C — Automated Hygiene, Mask, Config & Syntax Gate
+Run ALL four automated checks after every asset/script/doc batch:
+1. **Godot Headless Import & Syntax:**
+   Run `--headless --path godot_project --import --quit`, then `--headless --path godot_project --script <file> --check-only` on every edited `.gd` file. Revert any untouched CRLF-only `.import` churn before committing (`git diff --ignore-cr-at-eol`).
+2. **Asset, Mipmap, BC7 & Edge Hygiene:**
+   `python tools/audit_asset_hygiene.py` (`--fix` + re-import if needed, plus `--check-edges` on updated sprite atlases). Confirm `ASSET_HYGIENE_PASS` and verify scaled `Sprite2D` nodes use `TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC`.
+3. **Scene Masks & `*_bg.ogv` Heatmap Hygiene:**
+   `python tools/audit_scene_masks.py` (`MASK_AUDIT_PASS` — zero occluder/motion-heatmap overlap, zero unintended pairwise occluder collision, zero child `z_index` override bugs).
+4. **Agent Rules & Skills Size Hygiene:**
+   `python tools/audit_agent_config.py` (`AGENT_CONFIG_PASS` — enforces `AGENTS.md <= 18 KB`, every `SKILL.md <= 16 KB / 350 lines`, valid frontmatter, and zero unrouted skills).
+
+## Stage D — Native `1920x1080` Live Vulkan `--qa-capture` & `gpt-6.2-astra` Gate
+- ALWAYS capture at **native `1920x1080`** (`--resolution 1920x1080 -- --qa-capture`, NEVER `1280x720`).
+- Produce clean unobstructed full-scene 1080p renders AND dedicated 200% (plus 400% for re-matted edges) live-engine crops of **every modified prop, NPC, UI modal/drawer, occluder, and cutscene transition**.
+- Explicitly verify all 5 Spatial Grounding & Occlusion checks at 200% zoom:
+  1. **Zero floating gaps** (furniture/boots grounded flush with contact shadows).
+  2. **Zero prop-silhouette collisions** (nothing poking into armpits, elbows, faces, or UI frames).
+  3. **Unobstructed faces** (mullions/bars/balloons never bisect eyes or heads).
+  4. **Zero foreground-mask leakage** (`*_fg_*.png` contains ONLY clean foreground architecture).
+  5. **Silky edge parity** (zero 1-bit stair-stepping or bright tan/green halos).
+- Run `game_pipeline.openai_vision_qa_critic()` (`gpt-6.2-astra`, `reasoning_effort="high"`) with neutral context on ALL full-scene 1080p renders and detail panels.
+- **Hard Block:** Fix EVERY blocking defect and re-run Stage D until `gpt-6.2-astra` returns **`VERDICT: PASS`** on every modified scene, UI panel, and clip.
+
+## Living Documentation & Pull Request Checklist (Mandatory Per Commit)
+- **Tracked Reference Art:** Copy new canonical keyframes (max 1280px PNG) to `docs/reference_art/`; always link tracked images instead of prose-only art descriptions.
+- **Update Living Docs:** `docs/ART_AND_DESIGN_BIBLE.md`, `tools/README.md`, `docs/DIALOGUE_SCRIPT.md`.
+- **Branch-First PR (`main` protected):** NEVER commit/push directly to `main` once the repo is initialized. Commit on `feat/<topic>` / `fix/<topic>`, copy curated 1080p Vulkan renders to `docs/pr_media/<branch>/`, push to `origin`, and open a PR via `gh pr create` containing all 5 required sections:
+  1. **Stage Summary & Decisions Established**
+  2. **Experiments Conducted**
+  3. **Proofs of Concept Discussed & Visual Evidence** — **GitHub PR Image Embedding Rule:** NEVER use repo-relative paths (`![](docs/pr_media/...)` — GitHub PR bodies do not resolve relative links) and NEVER use `raw.githubusercontent.com` (404s without auth on private repos). ALWAYS embed committed PR media with full GitHub blob `?raw=true` URLs:
+     `![Caption](https://github.com/<owner>/<repo>/blob/<branch>/docs/pr_media/<dir>/<file>.png?raw=true)`
+     while the PR is open, and immediately after squash-merging & deleting the branch, update those PR URLs from `blob/<branch>/` to `blob/main/` via `gh pr edit` so images never break post-merge.
+  4. **Verification & QA Audit Results**
+  5. **Follow-Ups / Open Questions**
+- Wait for explicit user review and merge approval — NEVER force-merge.

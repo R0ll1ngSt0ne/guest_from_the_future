@@ -1,0 +1,43 @@
+---
+name: character-and-cutscene-gen
+description: >-
+  Generate canonical 2K lossless PNG character keyframes, Gemini Omni 1.2 Flash
+  character loops and one-shot cutscenes, 0.00px entry/exit continuity locks, and
+  ItemTargetAnimation sequences. MUST read before generating any character, creature,
+  or cutscene keyframe or video.
+---
+
+# Character Keyframe, Omni Video & Cutscene Generation
+
+Use this runbook for ALL animated characters (protagonists, NPCs, and small creatures) and all world-space cutscenes.
+
+## 1. Zero Procedural Fake Animations
+- **NEVER** fake character or creature motion with procedural warp/breathing/squash shaders, `sin()` bobbing/rotation filters, or rigid static-frame slide tweens.
+- Every resting, peeking, walking, talking, or action beat MUST be a real isolated chroma-key **Gemini Omni 1.2 Flash** (`720p`, `4s`) clip.
+- Characters/creatures entering or exiting doorways/walls MUST travel **100% opaque** until completely occluded behind solid foreground architecture — NEVER alpha-fade them in thin air.
+
+## 2. Direct 2K Lossless PNG Keyframes ONLY
+- **NEVER delegate character or prop keyframes to `.jpg`-compressing subagents** (like `image-generator`) — 4:2:0 JPEG compression destroys `#00FF00` / `#0044FF` chroma purity and causes facial/eyebrow drift.
+- Always generate character/prop keyframes **directly in Python** from canonical tracked lossless PNG anchors (`docs/reference_art/char_*.png`) via:
+  - `gemini-3-pro-image` Interactions API (`http_options=types.HttpOptions(api_version="v1beta")`, `response_modalities=["image"]`, `response_format={"type": "image", "aspect_ratio": "16:9", "image_size": "2K"}`, reading `inter.output_image.data`), OR
+  - `game_pipeline.edit_image_seedream(..., image_size="2K")` (enforcing `assets_raw/fal_budget_ledger.json`).
+- **Multi-Character & Character+Prop Cutscene Start Frames:** NEVER ask an image generator to repaint characters or duos from text. ALWAYS **pixel-composite the exact canonical atlas frames** (`omni_<char>/*/atlas_0.png` + exact scaled props) onto `#00FF00` / `#0044FF` at their **exact live-engine world coordinates and scale ratios**, and inspect Frame 0 before generating video.
+- Copy every new canonical start keyframe (max 1280px wide PNG) into `docs/reference_art/` and document it in `docs/ART_AND_DESIGN_BIBLE.md`.
+
+## 3. Strict Gemini Omni 1.2 Flash Video Mode Rules
+Call `game_pipeline.generate_omni_video()` with the exact mode for the clip type (`duration="4s"` is the most reliable fast-path):
+- **Seamless Loops (`loop=True`):** Pass `[first_frame, first_frame]` with explicit prompt role: `"Use this image as both the starting frame and the final frame."`
+- **One-Shot Action Cutscenes (`loop=False`):** Pass **ONLY `[first_frame]`** with explicit prompt role: `"Use this image as the starting frame."` NEVER duplicate the start frame as the final frame on a non-looping action.
+- **Surgical Mid-Clip Splices (`last_image=end_frame`):** To fix a specific sub-segment without disturbing strong opening/closing frames, export exact start/end RGBA atlas frames onto pure `#00FF00`, generate a `4s` 2-frame transition (`first_frame -> last_frame`), visually verify every frame, and splice between the untouched original segments (`0.00px` locked at both seams!).
+
+## 4. Physical Choreography & Cross-Body Stow Consistency
+- Keep handedness and pocket/bag physics consistent with the character's 3/4 facing direction (foreground viewer-side hand vs far hand).
+- Never let picked-up or stolen props magically vanish in thin air — animate them physically entering a pocket, coat lapel, bag, or backpack, and ensure the prompt explicitly guards against object duplication (`"strictly ONLY ONE single <item>"`).
+
+## 5. Mandatory `0.00px` Cutscene Continuity & `ItemTargetAnimation`
+- **Entry Lock:** Frame `0` MUST align `0.00px` to the live engine's exact pre-cutscene actor/prop positions and scale.
+- **Exit Lock:** Sub-pixel register (or bridge-lock) Frame `N-1` onto the exact post-cutscene canonical pose (`actor_start` / `actor_end` in `atlas.json`). In `CutsceneDirector.play_world_omni_sequence()`, use `on_before_reveal` to snap live rigs onto `F00` of their post-cutscene state BEFORE freeing the cutscene sprite (zero 1-frame flash or position pop).
+- **Item-on-Target Standard Mechanic:** Register every bespoke `"<item_id>-><target_hotspot_id>"` sequence in `GameData.ITEM_TARGET_ANIMATIONS` and drive it via `CutsceneDirector.play_item_target_animation()` reading alignment, FPS, frame count, and trigger frame dynamically from `atlas.json`.
+
+## 6. Mandatory Handoff
+After generating any raw `.mp4`, immediately follow `.agents/skills/sprite-matting-and-packing/SKILL.md` for extraction and `.agents/skills/visual-qa-and-pr-gate/SKILL.md` (Stage B `1:1` in-scene proportion check + Stage D `gpt-6.2-astra` gate).
