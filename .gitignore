@@ -2,8 +2,9 @@
 godot_project/.godot/
 *.translation
 
-# Raw intermediate media & API ledgers
+# Raw intermediate media, third-party reference materials & API ledgers
 assets_raw/
+research_materials/
 *.mp4
 *.wav
 *.tmp

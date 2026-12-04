@@ -1,0 +1,21 @@
+{
+  "display_scale": 0.52381,
+  "feet_offset_y": -441.0,
+  "high_dpi_crisp": true,
+  "walk_speed_boost": 1.12,
+  "calm_idle_clip": "idle_calm",
+  "calm_loops_min": 2,
+  "calm_loops_max": 3,
+  "expressive_idle_clips": [],
+  "default_talk_clips": [
+    "idle_calm"
+  ],
+  "clips": {
+    "idle_calm": {
+      "fps": 24.0
+    },
+    "walk": {
+      "fps": 24.0
+    }
+  }
+}

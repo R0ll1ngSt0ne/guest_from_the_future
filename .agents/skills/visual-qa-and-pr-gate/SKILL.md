@@ -2,7 +2,7 @@
 name: visual-qa-and-pr-gate
 description: >-
   Run the mandatory 4-stage visual QA pipeline (Stages A-D), automated asset/mask/config
-  audits, native 1920x1080 live Godot Vulkan --qa-capture, independent gpt-6.2-astra
+  audits, native 1920x1080 live Godot Vulkan --qa-capture, ChatGPT Pro (gpt-6.1-terra)
   critique, living docs sync, and GitHub PR creation. MUST read before auditing
   assets, presenting previews, committing, or opening a PR.
 ---
@@ -19,8 +19,8 @@ NEVER skip a stage, NEVER show un-audited previews to the user before Stage D pa
 
 ## Stage B — Post-Omni Extraction & `1:1` In-Scene 1080p Proportion Gate
 - **NEVER audit isolated dark-slate contact sheets alone** (they hide 1.5x–2x prop/creature bloat and occluder leaks).
-- Composite key extracted frames `1:1` directly onto `*_1080p.png` + `*_fg_*.png` alongside live-scale scene rulers BEFORE wiring into GDScript.
-- Audit BOTH the 6-frame contact sheet (`F00..F_end`) AND the `1:1` 1080p composite via `game_pipeline.openai_vision_qa_critic()` (`gpt-6.2-astra`, `reasoning_effort="high"`) side-by-side with `docs/reference_art/char_*.png`.
+- Composite key extracted frames `1:1` directly onto `*_1080p.png` + `*_fg_*.png` alongside live-scale scene rulers BEFORE wiring into GDScript, and run `game_pipeline.verify_scene_perspective_scales()` against `CANONICAL_HEIGHT_M` + the scene's calibrated `horizon_y` / architectural ruler (`±8%` max tolerance — catches environment-scale drift even when characters match each other!).
+- Audit BOTH the 6-frame contact sheet (`F00..F_end`) AND the `1:1` 1080p composite via `game_pipeline.openai_vision_qa_critic()` (routed via ChatGPT Connected App `Antigravity Game QA` via `tools/chatgpt_oauth.py`, default `gpt-6.1-terra`, `reasoning_effort="medium"`, \$0 OpenAI API credit spend) side-by-side with `docs/reference_art/char_*.png`.
 - Verify: exact face/hair/costume on-model fidelity, relative scale proportions, strict limb/hand/prop counts, zero chroma halo (`rem_green == 0`), and 400% edge smoothness parity vs the canonical idle atlas. Re-roll or re-matte immediately on any `NEEDS_FIX`.
 
 ## Stage C — Automated Hygiene, Mask, Config & Syntax Gate
@@ -29,22 +29,23 @@ Run ALL four automated checks after every asset/script/doc batch:
    Run `--headless --path godot_project --import --quit`, then `--headless --path godot_project --script <file> --check-only` on every edited `.gd` file. Revert any untouched CRLF-only `.import` churn before committing (`git diff --ignore-cr-at-eol`).
 2. **Asset, Mipmap, BC7 & Edge Hygiene:**
    `python tools/audit_asset_hygiene.py` (`--fix` + re-import if needed, plus `--check-edges` on updated sprite atlases). Confirm `ASSET_HYGIENE_PASS` and verify scaled `Sprite2D` nodes use `TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC`.
-3. **Scene Masks & `*_bg.ogv` Heatmap Hygiene:**
-   `python tools/audit_scene_masks.py` (`MASK_AUDIT_PASS` — zero occluder/motion-heatmap overlap, zero unintended pairwise occluder collision, zero child `z_index` override bugs).
+3. **Scene Masks & Living-Scene Physics Hygiene:**
+   `python tools/audit_scene_masks.py` (`MASK_AUDIT_PASS`) AND `python tools/audit_living_scene.py --spec <spec.json>` (`LIVING_SCENE_AUDIT_PASS` — enforces `64×64` tile loop seams `<= 2.5 RGB`, static exposure drift `<= 1.5 RGB`, `0.00 px` held-frame shoe slide, tight-bbox layer alignment, monotonic Z-order physics, real spatial vegetation displacement `>= 1.5 px`, and true-scale cleaned distant crowds). NEVER rely on full-frame averages that hide local brightness jumps or `0 px` I2V shimmer!
 4. **Agent Rules & Skills Size Hygiene:**
    `python tools/audit_agent_config.py` (`AGENT_CONFIG_PASS` — enforces `AGENTS.md <= 18 KB`, every `SKILL.md <= 16 KB / 350 lines`, valid frontmatter, and zero unrouted skills).
 
-## Stage D — Native `1920x1080` Live Vulkan `--qa-capture` & `gpt-6.2-astra` Gate
+## Stage D — Native `1920x1080` Live Vulkan `--qa-capture` & ChatGPT Pro (`gpt-6.1-terra`) Gate
 - ALWAYS capture at **native `1920x1080`** (`--resolution 1920x1080 -- --qa-capture`, NEVER `1280x720`).
-- Produce clean unobstructed full-scene 1080p renders AND dedicated 200% (plus 400% for re-matted edges) live-engine crops of **every modified prop, NPC, UI modal/drawer, occluder, and cutscene transition**.
+- Produce clean unobstructed full-scene 1080p renders AND dedicated **native 1:1 / 200% multi-frame close-up crops** (NEVER downscaled thumbnail strips!) of every modified prop, animated vehicle exit bend, sky/starship Z-order crossing, character shoe grounding + projected silhouette shadow across consecutive frames, foliage sway pair, and occluder overlap.
 - Explicitly verify all 5 Spatial Grounding & Occlusion checks at 200% zoom:
   1. **Zero floating gaps** (furniture/boots grounded flush with contact shadows).
   2. **Zero prop-silhouette collisions** (nothing poking into armpits, elbows, faces, or UI frames).
   3. **Unobstructed faces** (mullions/bars/balloons never bisect eyes or heads).
   4. **Zero foreground-mask leakage** (`*_fg_*.png` contains ONLY clean foreground architecture).
   5. **Silky edge parity** (zero 1-bit stair-stepping or bright tan/green halos).
-- Run `game_pipeline.openai_vision_qa_critic()` (`gpt-6.2-astra`, `reasoning_effort="high"`) with neutral context on ALL full-scene 1080p renders and detail panels.
-- **Hard Block:** Fix EVERY blocking defect and re-run Stage D until `gpt-6.2-astra` returns **`VERDICT: PASS`** on every modified scene, UI panel, and clip.
+- Run `game_pipeline.openai_vision_qa_critic()` (ChatGPT Connected App `Antigravity Game QA` via `tools/chatgpt_oauth.py`, `gpt-6.1-terra`, `reasoning_effort="medium"`, `allow_api_fallback=False`) with neutral context on ALL full-scene 1080p renders and detail panels.
+- **Hard Block:** Fix EVERY blocking defect and re-run Stage D until the ChatGPT Pro vision critic returns **`VERDICT: PASS`** on every modified scene, UI panel, and clip.
+- **Paid API Budget Guard:** NEVER pass `allow_api_fallback=True` without explicit user permission. Reserve `OPENAI_API_KEY` strictly for image models (`gpt-image-2.6-sunburst`), and confirm with the user before any heavy paid batch.
 
 ## Living Documentation & Pull Request Checklist (Mandatory Per Commit)
 - **Tracked Reference Art:** Copy new canonical keyframes (max 1280px PNG) to `docs/reference_art/`; always link tracked images instead of prose-only art descriptions.

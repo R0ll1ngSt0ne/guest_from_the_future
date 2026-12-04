@@ -1,0 +1,25 @@
+; Engine configuration file.
+; Guest from the Future — AAA 2D Hand-Painted Adventure PoC (Godot 4.7.2)
+
+config_version=5
+
+[application]
+
+config/name="Guest from the Future — CosmoZoo Mystery (PoC)"
+run/main_scene="res://scenes/Main.tscn"
+config/features=PackedStringArray("4.7", "Forward Plus")
+
+[display]
+
+window/size/viewport_width=1920
+window/size/viewport_height=1080
+window/size/window_width_override=1280
+window/size/window_height_override=720
+window/stretch/mode="canvas_items"
+window/stretch/aspect="keep"
+
+[rendering]
+
+anti_aliasing/quality/msaa_2d=2
+textures/canvas_textures/default_texture_filter=2
+environment/defaults/default_clear_color=Color(0.11, 0.13, 0.15, 1)
