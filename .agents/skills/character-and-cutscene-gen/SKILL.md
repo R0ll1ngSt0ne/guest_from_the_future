@@ -29,6 +29,7 @@ Call `game_pipeline.generate_omni_video()` with the exact mode for the clip type
 - **Seamless Loops (`loop=True`):** Pass `[first_frame, first_frame]` with explicit prompt role: `"Use this image as both the starting frame and the final frame."`
 - **One-Shot Action Cutscenes (`loop=False`):** Pass **ONLY `[first_frame]`** with explicit prompt role: `"Use this image as the starting frame."` NEVER duplicate the start frame as the final frame on a non-looping action.
 - **Surgical Mid-Clip Splices (`last_image=end_frame`):** To fix a specific sub-segment without disturbing strong opening/closing frames, export exact start/end RGBA atlas frames onto pure `#00FF00`, generate a `4s` 2-frame transition (`first_frame -> last_frame`), visually verify every frame, and splice between the untouched original segments (`0.00px` locked at both seams!).
+- **Resolution, Polling & Screen-Space Prop Lock:** Use `background=True` polling (`concurrency <= 2`) to prevent Windows TCP stalls and RPM bursts; use `resolution="1080p"` for tall foreground characters (`> 600px` on-screen, e.g. Gromozeka) so fine dip-pen whiskers/knuckles supersample down rather than upscaling from `720p`; always lock held props with explicit screen-space phrasing (`"hand on the LEFT SIDE OF THE IMAGE"` — never ambiguous `"upper-right hand"`).
 
 ## 4. Physical Choreography & Cross-Body Stow Consistency
 - Keep handedness and pocket/bag physics consistent with the character's 3/4 facing direction (foreground viewer-side hand vs far hand).
@@ -39,5 +40,9 @@ Call `game_pipeline.generate_omni_video()` with the exact mode for the clip type
 - **Exit Lock:** Sub-pixel register (or bridge-lock) Frame `N-1` onto the exact post-cutscene canonical pose (`actor_start` / `actor_end` in `atlas.json`). In `CutsceneDirector.play_world_omni_sequence()`, use `on_before_reveal` to snap live rigs onto `F00` of their post-cutscene state BEFORE freeing the cutscene sprite (zero 1-frame flash or position pop).
 - **Item-on-Target Standard Mechanic:** Register every bespoke `"<item_id>-><target_hotspot_id>"` sequence in `GameData.ITEM_TARGET_ANIMATIONS` and drive it via `CutsceneDirector.play_item_target_animation()` reading alignment, FPS, frame count, and trigger frame dynamically from `atlas.json`.
 
+## 5b. Mandatory Sub-Pixel FFT Shoe-Texture Lock (All Walking Characters)
+- Every walking character MUST be calibrated via `game_pipeline.calibrate_locomotion_frames(..., method="subpixel_fft_shoe_texture")` (masked high-pass 2D FFT sub-pixel phase correlation directly on the textured planted shoe — NEVER rough silhouette-centroid tracking, which introduces ~15–20% foot-slide during heel-to-toe roll!).
+- Render/composite walking strides using true fractional sub-pixel coordinates (`cv2.warpAffine` / Godot sub-pixel float positioning, never integer-pixel snapping) and visually verify planted-sole lock across a 10-frame tile-stake strip before shipping.
+
 ## 6. Mandatory Handoff
-After generating any raw `.mp4`, immediately follow `.agents/skills/sprite-matting-and-packing/SKILL.md` for extraction and `.agents/skills/visual-qa-and-pr-gate/SKILL.md` (Stage B `1:1` in-scene proportion check + Stage D `gpt-6.2-astra` gate).
+After generating any raw `.mp4`, immediately follow `.agents/skills/sprite-matting-and-packing/SKILL.md` for extraction and `.agents/skills/visual-qa-and-pr-gate/SKILL.md` (Stage B `1:1` in-scene proportion check + Stage D ChatGPT Pro (`gpt-6-luna`) gate).

@@ -27,6 +27,7 @@ Use this runbook whenever writing, extending, or refactoring `godot_project/scri
 - **Zero Dead Legacy Code:** Delete superseded legacy scripts immediately once replaced.
 
 ## 3. Standardized Cross-Scene & Cross-Character Contracts
+- **Perspective-Calibrated Walkbox & NPC Scaling:** Every scene definition in `GameData.gd` MUST store its calibrated `horizon_y`, `ref_y`, `ref_px_per_m`, and `CANONICAL_HEIGHT_M` reference so actor walkbox `scale` at any `foot_y` is derived mathematically (`px_per_m(y) = ref_px_per_m * (y - horizon_y) / (ref_y - horizon_y)`) rather than hand-guessed magic scales.
 - **Speech Anchors:** Every speaking character MUST implement `get_speech_anchor_screen() -> Dictionary` backed by auto-computed `atlas.json["speech_anchor"]` (including `allow_hidden=true` obstacle support when a rig is swapped for a world-space cutscene sprite). ZERO scene-specific pixel magic numbers in `Main.gd`.
 - **Hand-Tracked Prop Carry:** Pickup/placement actions (`interact_grab`, `interact_place_low`) read `atlas.json["hand_track"]` via `OmniActor.get_current_hand_world_pos()` + `StoryboardBase.play_carried_prop_action()` so world props stay visible until grasped, follow the hand, and vanish only when stowed.
 - **Standardized Item-on-Target Animations:** Register every `"<item_id>-><target_hotspot_id>"` sequence in `GameData.ITEM_TARGET_ANIMATIONS` and play it through `CutsceneDirector.play_item_target_animation()` reading alignment, FPS, frame count, and trigger frame dynamically from `atlas.json`.

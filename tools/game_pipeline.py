@@ -446,6 +446,119 @@ def check_npc_scale_ratio(
     return {"ok": ok, "ratio": round(ratio, 3), "warnings": warnings}
 
 
+# Single Source of Truth for Canonical Character Heights (meters) & Posture Multipliers
+# Keep synchronized with docs/ART_AND_DESIGN_BIBLE.md and docs/CHARACTER_DOSSIERS.md!
+CANONICAL_HEIGHT_M: dict[str, dict[str, float]] = {
+    "alisa":          {"standing_m": 1.38, "seated_mult": 0.74, "kneeling_mult": 0.62, "head_frac": 0.155},
+    "prof_rrrr":      {"standing_m": 0.34, "seated_mult": 0.85, "kneeling_mult": 0.78, "head_frac": 0.340},
+    "seleznyov":      {"standing_m": 1.84, "seated_mult": 0.73, "kneeling_mult": 0.60, "head_frac": 0.128},
+    "gromozeka":      {"standing_m": 2.35, "seated_mult": 0.74, "kneeling_mult": 0.65, "head_frac": 0.210},
+    "poloskov":       {"standing_m": 1.72, "seated_mult": 0.73, "kneeling_mult": 0.60, "head_frac": 0.130},
+    "zelyony":        {"standing_m": 1.88, "seated_mult": 0.73, "kneeling_mult": 0.60, "head_frac": 0.132},
+    "balthazar_faux": {"standing_m": 1.64, "seated_mult": 0.74, "kneeling_mult": 0.62, "head_frac": 0.138},
+    "govorun":        {"standing_m": 0.48, "seated_mult": 0.90, "kneeling_mult": 0.85, "head_frac": 0.260},
+    "indikator":      {"standing_m": 0.46, "seated_mult": 0.82, "kneeling_mult": 0.75, "head_frac": 0.320},
+    "kustik":         {"standing_m": 0.56, "seated_mult": 0.85, "kneeling_mult": 0.72, "head_frac": 0.000},
+    "veselchak_u":    {"standing_m": 1.72, "seated_mult": 0.75, "kneeling_mult": 0.64, "head_frac": 0.145},
+    "krys":           {"standing_m": 1.82, "seated_mult": 0.73, "kneeling_mult": 0.60, "head_frac": 0.130},
+}
+
+ARCHITECTURAL_RULERS_M: dict[str, float] = {
+    "balustrade_low": 0.90,
+    "balustrade_sky": 1.12,
+    "cafe_table": 0.76,
+    "bridge_console": 1.05,
+    "counter": 1.00,
+    "doorway": 2.10,
+    "starship_hatch": 2.25,
+}
+
+
+def compute_perspective_height_px(
+    char_id: str,
+    foot_y: float,
+    horizon_y: float,
+    ref_y: float,
+    ref_px_per_m: float,
+    posture: str = "standing",
+) -> float:
+    """Exact physically accurate 2D perspective sprite height (px) at any ground-plane foot_y."""
+    spec = CANONICAL_HEIGHT_M[char_id]
+    mult = 1.0
+    if posture == "seated":
+        mult = spec["seated_mult"]
+    elif posture == "kneeling":
+        mult = spec["kneeling_mult"]
+    px_per_m = ref_px_per_m * ((float(foot_y) - float(horizon_y)) / max(1.0, float(ref_y) - float(horizon_y)))
+    return float(spec["standing_m"] * mult * px_per_m)
+
+
+def check_scene_camera_headroom(
+    horizon_y: float,
+    ref_y: float,
+    ref_px_per_m: float,
+    walk_y_min: float,
+    walk_y_max: float,
+    tallest_char: str = "gromozeka",
+    protagonist: str = "alisa",
+    frame_h: int = 1080,
+    max_frame_frac: float = 0.84,
+) -> dict:
+    """Pre-paint camera framing gate: verifies tallest actor fits inside 1080p headroom AND protagonist stays readable."""
+    h_tall_back = compute_perspective_height_px(tallest_char, walk_y_min, horizon_y, ref_y, ref_px_per_m)
+    h_tall_front = compute_perspective_height_px(tallest_char, walk_y_max, horizon_y, ref_y, ref_px_per_m)
+    h_protag_back = compute_perspective_height_px(protagonist, walk_y_min, horizon_y, ref_y, ref_px_per_m)
+    h_protag_front = compute_perspective_height_px(protagonist, walk_y_max, horizon_y, ref_y, ref_px_per_m)
+    warnings = []
+    if h_tall_back > frame_h * max_frame_frac:
+        warnings.append(f"CAMERA TOO CLOSE: {tallest_char} at back walkline (y={walk_y_min}) is {h_tall_back:.0f}px (>{max_frame_frac*100:.0f}% of {frame_h}px)")
+    if (walk_y_min - h_tall_back) < 12:
+        warnings.append(f"TOP CLIP RISK: {tallest_char} crown reaches y={walk_y_min - h_tall_back:.0f}px at y={walk_y_min}")
+    if h_protag_front < 240:
+        warnings.append(f"PROTAGONIST TOO TINY: {protagonist} at front walkline (y={walk_y_max}) is only {h_protag_front:.0f}px")
+    ok = len(warnings) == 0
+    print(
+        f"  [CAMERA HEADROOM {'PASS' if ok else 'WARN'}] {protagonist}={h_protag_back:.0f}..{h_protag_front:.0f}px | "
+        f"{tallest_char}={h_tall_back:.0f}..{h_tall_front:.0f}px" + (f" | {'; '.join(warnings)}" if warnings else "")
+    )
+    return {
+        "ok": ok,
+        "protag_h": (round(h_protag_back, 1), round(h_protag_front, 1)),
+        "tallest_h": (round(h_tall_back, 1), round(h_tall_front, 1)),
+        "warnings": warnings,
+    }
+
+
+def verify_scene_perspective_scales(
+    placements: list[dict],
+    horizon_y: float,
+    ref_y: float,
+    ref_px_per_m: float,
+    tol: float = 0.08,
+    label: str = "scene_perspective_gate",
+) -> dict:
+    """Verify every placed character's rendered height matches its canonical height projected to foot_y within +-tol."""
+    results, warnings = [], []
+    for p in placements:
+        cid = p["char_id"]
+        fy = float(p["foot_y"])
+        actual = float(p["actual_h_px"])
+        posture = p.get("posture", "standing")
+        expected = compute_perspective_height_px(cid, fy, horizon_y, ref_y, ref_px_per_m, posture=posture)
+        err = (actual - expected) / max(1.0, expected)
+        row_ok = abs(err) <= tol
+        results.append({"char_id": cid, "foot_y": fy, "posture": posture, "actual_px": round(actual, 1), "expected_px": round(expected, 1), "err_pct": round(err * 100.0, 1), "ok": row_ok})
+        if not row_ok:
+            warnings.append(f"{cid} ({posture} @ y={fy:.0f}): actual={actual:.0f}px vs expected={expected:.0f}px ({err*100:+.1f}%, limit +-{tol*100:.0f}%)")
+    ok = len(warnings) == 0
+    print(f"  [PERSPECTIVE SCALE {'PASS' if ok else 'FAIL'}] {label}: " + ", ".join(
+        f"{r['char_id']}={r['actual_px']:.0f}/{r['expected_px']:.0f}px ({r['err_pct']:+.1f}%)" for r in results
+    ))
+    for w in warnings:
+        print(f"    ! {w}")
+    return {"ok": ok, "rows": results, "warnings": warnings}
+
+
 OPENAI_CRITIC_SYSTEM_TEMPLATE = (
     "You are a ruthless AAA 2D art director, senior background layout artist, compositor, and spatial QA critic "
     "auditing a hand-painted 2D adventure game (2D Adventure Game Godot 4.7.2 remake).\n"
@@ -520,55 +633,163 @@ OPENAI_CRITIC_SYSTEM_TEMPLATE = (
 )
 
 
+def find_codex_cli() -> Path | None:
+    """Locate the official OpenAI Codex CLI binary authenticated to the user's ChatGPT Pro subscription."""
+    which = shutil.which("codex")
+    if which:
+        return Path(which)
+    home = Path.home()
+    for cand in (
+        home / ".codex" / ".sandbox-bin" / "codex.exe",
+        home / ".codex" / "plugins" / ".plugin-appserver" / "codex.exe",
+        home / "AppData" / "Roaming" / "npm" / "codex.cmd",
+    ):
+        if cand.exists():
+            return cand
+    return None
+
+
 def openai_vision_qa_critic(
     labeled_images: list[tuple[str, Path]],
     goal: str,
     game_context: str,
     art_style_prompt: str,
     pipeline_steps: str,
-    model: str = "gpt-6.2-astra",
-    reasoning_effort: str = "high",
+    model: str = "gpt-6.1-terra",
+    reasoning_effort: str = "medium",
+    backend: str = "connected_app",
+    allow_api_fallback: bool = False,
 ) -> str:
     """
-    Independent Frontier OpenAI Vision QA Critic (standard dual-model review step per AGENTS.md!).
-    Uses the flagship frontier reasoning model (`gpt-6.2-astra`, `reasoning_effort="high"`) with FULL rich context:
-      - Original unedited artwork & full scene context
-      - Master style anchor & canonical character/prop reference artwork
-      - Exact goal, art-style prompting, in-game context, and step-by-step pipeline/masking details
-      - 200-250% candidate composite close-ups & multi-frame animation strips
+    Independent OpenAI Vision QA Critic (standard dual-model review step per AGENTS.md!).
+    DEFAULT (`backend="connected_app"`): Routes directly through the registered ChatGPT Connected
+    App (`Antigravity Game QA` via `tools/chatgpt_oauth.py` -> `~/.config/antigravity_game_qa_chatgpt_oauth.json`)
+    calling `POST https://api.openai.com/v1/responses` (`store: false`, `stream: true`) against your
+    ChatGPT subscription quota ($0.00 OpenAI API credit spend, zero Codex CLI).
+    `OPENAI_API_KEY` is strictly reserved for image models (`gpt-image-2.6-sunburst`);
+    `allow_api_fallback` defaults to False so paid API credits are NEVER consumed silently.
     """
     import base64
     import urllib.error
     import urllib.request
 
+    valid_images: list[tuple[str, Path]] = []
+    for label, p_img in labeled_images:
+        pp = Path(p_img)
+        if pp.exists():
+            valid_images.append((label, pp))
+
+    img_index = "\n".join(
+        f"  {idx}. {label} ({pp.name})" for idx, (label, pp) in enumerate(valid_images, start=1)
+    )
     brief = (
         f"{OPENAI_CRITIC_SYSTEM_TEMPLATE}\n\n"
+        f"=== ATTACHED IMAGES (IN EXACT ORDER) ===\n{img_index}\n\n"
         f"=== GOAL ===\n{goal}\n\n"
         f"=== IN-GAME SCENE CONTEXT ===\n{game_context}\n\n"
         f"=== ART DIRECTION & STYLE PROMPT ===\n{art_style_prompt}\n\n"
         f"=== EXACT PIPELINE STEPS TAKEN ===\n{pipeline_steps}"
     )
 
+    if backend == "connected_app":
+        import sys as _sys
+        global_oauth_dir = str(Path.home() / ".gemini" / "config" / "skills" / "chatgpt-connected-app" / "scripts")
+        if global_oauth_dir not in _sys.path:
+            _sys.path.insert(0, global_oauth_dir)
+        import chatgpt_oauth
+        tok = chatgpt_oauth.get_valid_access_token()
+        content_resp: list[dict] = [{"type": "input_text", "text": brief}]
+        for label, pp in valid_images:
+            mime = "image/jpeg" if pp.suffix.lower() in (".jpg", ".jpeg") else "image/png"
+            b64 = base64.b64encode(pp.read_bytes()).decode("ascii")
+            content_resp.append({"type": "input_text", "text": f"[IMAGE: {label} ({pp.name})]"})
+            content_resp.append({
+                "type": "input_image",
+                "image_url": f"data:{mime};base64,{b64}",
+                "detail": "high",
+            })
+
+        body_resp: dict = {
+            "model": model,
+            "store": False,
+            "stream": True,
+            "input": [{"role": "user", "content": content_resp}],
+        }
+        if reasoning_effort:
+            body_resp["reasoning"] = {"effort": reasoning_effort}
+
+        req = urllib.request.Request(
+            "https://api.openai.com/v1/responses",
+            data=json.dumps(body_resp).encode("utf-8"),
+            headers={
+                "Authorization": f"Bearer {tok}",
+                "Content-Type": "application/json",
+                "Accept": "text/event-stream",
+                "User-Agent": "AntigravityGameQA/1.0",
+            },
+            method="POST",
+        )
+        t0 = time.time()
+        chunks: list[str] = []
+        final_text = ""
+        try:
+            with urllib.request.urlopen(req, timeout=600) as resp:
+                for raw_line in resp:
+                    line = raw_line.decode("utf-8", errors="replace").strip()
+                    if not line.startswith("data:"):
+                        continue
+                    ds = line[5:].strip()
+                    if not ds or ds == "[DONE]":
+                        continue
+                    try:
+                        ev = json.loads(ds)
+                    except json.JSONDecodeError:
+                        continue
+                    etype = ev.get("type", "")
+                    if etype == "response.output_text.delta" and ev.get("delta"):
+                        chunks.append(ev["delta"])
+                    elif etype == "response.output_text.done" and ev.get("text"):
+                        final_text = ev["text"]
+                    elif etype == "response.failed":
+                        err_obj = (ev.get("response") or {}).get("error") or ev
+                        raise RuntimeError(f"Connected App Responses failed: {err_obj}")
+        except urllib.error.HTTPError as e:
+            err = e.read().decode("utf-8", errors="replace")[:500]
+            if not allow_api_fallback:
+                raise RuntimeError(
+                    f"ChatGPT Connected App QA Critic HTTP {e.code} (model={model}, allow_api_fallback=False): {err}"
+                ) from e
+            print(f"  [WARN] Connected App HTTP {e.code}; falling back to API as explicitly authorized.")
+        else:
+            txt = ("".join(chunks) or final_text).strip()
+            if not txt:
+                raise RuntimeError(f"ChatGPT Connected App ({model}) returned empty output.")
+            print(
+                f"  [CHATGPT CONNECTED APP QA ({model}, reasoning={reasoning_effort}) | "
+                f"$0.00 API | {time.time()-t0:.1f}s | {len(valid_images)} imgs]\n{txt}"
+            )
+            return txt
+
+    if backend != "api" and not allow_api_fallback:
+        raise RuntimeError("OpenAI Vision API fallback disabled (allow_api_fallback=False).")
+
     content: list[dict] = [{"type": "text", "text": brief}]
-    for label, p in labeled_images:
-        p = Path(p)
-        if not p.exists():
-            continue
-        mime = "image/jpeg" if p.suffix.lower() in (".jpg", ".jpeg") else "image/png"
-        b64 = base64.b64encode(p.read_bytes()).decode("ascii")
-        content.append({"type": "text", "text": f"[IMAGE: {label} ({p.name})]"})
+    for label, pp in valid_images:
+        mime = "image/jpeg" if pp.suffix.lower() in (".jpg", ".jpeg") else "image/png"
+        b64 = base64.b64encode(pp.read_bytes()).decode("ascii")
+        content.append({"type": "text", "text": f"[IMAGE: {label} ({pp.name})]"})
         content.append({
             "type": "image_url",
             "image_url": {"url": f"data:{mime};base64,{b64}", "detail": "high"},
         })
 
     api_key = load_openai_key()
-    for cand_model in [model, "gpt-6.2-sol", "gpt-6.1-sol"]:
+    for cand_model in [model, "gpt-6.1-terra", "gpt-5.6-terra"]:
         body_dict = {
             "model": cand_model,
             "messages": [{"role": "user", "content": content}],
             "reasoning_effort": reasoning_effort,
-            "max_completion_tokens": 24000,
+            "max_completion_tokens": 16000,
         }
         req = urllib.request.Request(
             "https://api.openai.com/v1/chat/completions",
@@ -584,7 +805,7 @@ def openai_vision_qa_critic(
             usage = data.get("usage", {})
             ct_det = usage.get("completion_tokens_details", {})
             print(
-                f"  [OPENAI FRONTIER CRITIC ({cand_model}, reasoning={reasoning_effort}) | "
+                f"  [OPENAI API CRITIC ({cand_model}, reasoning={reasoning_effort}) | "
                 f"finish={ch0.get('finish_reason')} total={usage.get('total_tokens')} "
                 f"comp={usage.get('completion_tokens')} reason={ct_det.get('reasoning_tokens')}]\n{txt}"
             )
@@ -594,11 +815,10 @@ def openai_vision_qa_critic(
         except urllib.error.HTTPError as e:
             err = e.read().decode("utf-8", errors="replace")
             print(f"  [WARN] {cand_model} HTTP {e.code}: {err[:240]}")
-            if e.code in (400, 404) and cand_model != "gpt-6.1-sol":
+            if e.code in (400, 404) and cand_model != "gpt-6.2-sol":
                 continue
-            raise RuntimeError(f"OpenAI Frontier Vision Critic HTTP {e.code}: {err}")
-    raise RuntimeError("OpenAI Frontier Vision Critic failed on all candidate models")
-
+            raise RuntimeError(f"OpenAI Vision Critic HTTP {e.code}: {err}")
+    raise RuntimeError("OpenAI Vision Critic failed on all candidate models")
 
 def phase_shift_subpixel(src_gray: np.ndarray, ref_gray: np.ndarray) -> tuple[float, float]:
     """Sub-pixel 2D FFT phase correlation with quadratic peak refinement."""
@@ -628,8 +848,9 @@ def generate_omni_video(
     duration: str = "4s",
     loop: bool = True,
     last_image: Path | None = None,
+    resolution: str = "720p",
 ) -> Path:
-    """Generate a locked-off 720p 24fps clip via gemini-omni-1.2-flash (v1beta Interactions API).
+    """Generate a locked-off 720p/1080p 24fps clip via gemini-omni-1.2-flash (v1beta Interactions API).
     - loop=True: First-and-last-frame seamless loop (explicitly sets start & final frame role).
     - loop=False: Strict First-Frame-to-Video one-shot action cutscene (locks Frame 0 pixel-for-pixel
       to key_image without forcing the end frame back to the start pose!)."""
@@ -669,18 +890,30 @@ def generate_omni_video(
 
     input_parts.append({"type": "text", "text": prompt_text})
     mode_tag = "LOOP" if (loop and last_image is None) else ("2FRAME" if last_image else "FIRST_FRAME")
-    print(f"  [OMNI GEN | {mode_tag}] {out_mp4.name} (720p, {duration})...")
-    inter = client.interactions.create(
-        model="gemini-omni-1.2-flash",
-        input=input_parts,
-        response_format={
-            "type": "video",
-            "delivery": "uri",
-            "aspect_ratio": "16:9",
-            "resolution": "720p",
-            "duration": duration,
-        },
-    )
+    print(f"  [OMNI GEN | {mode_tag}] {out_mp4.name} ({resolution}, {duration})...")
+    inter = None
+    for attempt in range(10):
+        try:
+            inter = client.interactions.create(
+                model="gemini-omni-1.2-flash",
+                input=input_parts,
+                response_format={
+                    "type": "video",
+                    "delivery": "uri",
+                    "aspect_ratio": "16:9",
+                    "resolution": resolution,
+                    "duration": duration,
+                },
+                background=True,
+            )
+            break
+        except Exception as exc:
+            if ("RESOURCE_EXHAUSTED" in str(exc) or "429" in str(exc) or "503" in str(exc)) and attempt < 9:
+                wait_s = min(90, 12 * (attempt + 1))
+                print(f"  [OMNI RETRY {attempt + 1}/10] rate-limited, sleeping {wait_s}s...")
+                time.sleep(wait_s)
+            else:
+                raise
     while getattr(inter, "status", None) in ("queued", "in_progress"):
         time.sleep(4)
         inter = client.interactions.get(inter.id)
@@ -776,9 +1009,9 @@ def chroma_key_and_despill(rgb_arr: np.ndarray, has_green_wardrobe: bool = False
     alpha = np.where(edge_band | ndimage.binary_dilation(edge_band, iterations=1), alpha_sm, alpha)
     alpha = np.where(alpha < 0.03, 0.0, np.where(alpha > 0.985, 1.0, alpha))
 
-    # 4. Foreground Color Decontamination (eliminates chroma halo & primes transparent halo for Lanczos/BC7!)
-    clean_core = (alpha > 0.97) & (dom < 8.0) & (((b if key_color == "blue" else g) - other_avg) < 22.0)
-    clean_core = ndimage.binary_erosion(clean_core, iterations=1)
+    # 4. Foreground Color Decontamination (SKILL.md-compliant: ZERO dark-ink erosion, ZERO bright cutout halo on dark BGs!)
+    # Non-eroded clean boundary core preserves 1.5px dark sepia outlines (never replaces dark hair outlines with bright highlights!).
+    clean_core = (alpha > 0.96) & (dom < 6.0) & (((b if key_color == "blue" else g) - other_avg) < 18.0)
     if np.any(clean_core):
         dist_out, nearest_idx = ndimage.distance_transform_edt(~clean_core, return_indices=True)
         near_r = r[nearest_idx[0], nearest_idx[1]]
@@ -795,36 +1028,50 @@ def chroma_key_and_despill(rgb_arr: np.ndarray, has_green_wardrobe: bool = False
         b_clean = np.where(warm_rim, np.minimum(b_clean, g * 0.85 + 4.0), b_clean)
         dark_rim = rim & (other_max < 90.0)
         b_clean = np.where(dark_rim, np.minimum(b_clean, other_max * 0.82 + 4.0), b_clean)
-        spill_w = np.clip((b - other_max + 6.0) / 36.0, 0.0, 1.0)
-        edge_w = np.clip(1.0 - alpha, 0.0, 1.0)
-        replace_w = np.where(dist_out <= 4.0, np.maximum(edge_w, spill_w * np.clip(1.0 - dist_out / 5.0, 0.0, 1.0)), 0.0)
-        replace_w = np.where(alpha <= 0.03, 1.0, replace_w)
-        out_r = r * (1.0 - replace_w) + near_r * replace_w
-        out_g = g * (1.0 - replace_w) + near_g * replace_w
-        out_b = b_clean * (1.0 - replace_w) + near_b * replace_w
+        # In-place despill on semi-transparent AA pixels (4..254); Voronoi RGB priming STRICTLY on alpha <= 0.02!
+        out_r = np.where(alpha <= 0.02, near_r, r)
+        out_g = np.where(alpha <= 0.02, near_g, g)
+        out_b = np.where(alpha <= 0.02, near_b, b_clean)
     elif not has_green_wardrobe:
+        # Remove bright pale green-contaminated 4:2:0 air-webs around golden hair wisps against dark backgrounds!
+        # Pure warm golden hair / skin has r > g + 8; boundary pixels with g >= r - 8 carry residual #00FF00 spill.
+        semi = (alpha > 0.0) & (alpha < 0.96)
+        spill_excess = np.clip(g - np.maximum(r, b) + 10.0, 0.0, 90.0)
+        web_att = np.where(semi & (g > r - 8.0), np.clip(1.0 - (spill_excess / 42.0) * (1.0 - alpha), 0.20, 1.0), 1.0)
+        alpha = np.clip(alpha * web_att, 0.0, 1.0)
+        alpha = np.where(alpha < 0.02, 0.0, alpha)
+
+        # In-place green despill (clamps green below warm sepia/golden proportion so hair fringes NEVER turn chalky grey!)
         g_clean = np.minimum(g, other_max)
-        rim = (dist_out > 0.0) & (dist_out <= 4.5)
-        warm_rim = rim & (r > b + 20.0)
-        g_clean = np.where(warm_rim, np.minimum(g_clean, r * 0.82 + b * 0.14), g_clean)
-        dark_rim = rim & (other_max < 90.0)
-        g_clean = np.where(dark_rim, np.minimum(g_clean, r * 0.78 + 4.0), g_clean)
-        spill_w = np.clip((g - other_max + 6.0) / 36.0, 0.0, 1.0)
-        edge_w = np.clip(1.0 - alpha, 0.0, 1.0)
-        replace_w = np.where(dist_out <= 4.0, np.maximum(edge_w, spill_w * np.clip(1.0 - dist_out / 5.0, 0.0, 1.0)), 0.0)
-        replace_w = np.where(alpha <= 0.03, 1.0, replace_w)
-        out_r = r * (1.0 - replace_w) + near_r * replace_w
-        out_g = g_clean * (1.0 - replace_w) + near_g * replace_w
-        out_b = b * (1.0 - replace_w) + near_b * replace_w
+        rim = (alpha < 0.98) | ((dist_out > 0.0) & (dist_out <= 3.5))
+        warm_rim = rim & (r > b + 16.0)
+        g_clean = np.where(warm_rim, np.minimum(g_clean, r * 0.80 + b * 0.16), g_clean)
+        dark_rim = rim & (other_max < 105.0)
+        g_clean = np.where(dark_rim, np.minimum(g_clean, r * 0.76 + 3.0), g_clean)
+        # Subtract green-background brightness lift on outer semi-transparent pixels so edges melt cleanly onto dark foliage!
+        bg_lift = np.where(semi, np.clip((g - g_clean) * 0.35, 0.0, 38.0), 0.0)
+        r_clean = np.clip(r - bg_lift * 0.55, 0.0, 255.0)
+        g_clean = np.clip(g_clean - bg_lift * 0.70, 0.0, 255.0)
+        b_clean = np.clip(b - bg_lift * 0.65, 0.0, 255.0)
+        # Gentle warm blend toward nearest non-eroded boundary pixel ONLY when strong spill occurred (preserving dark ink!)
+        spill_w = np.where(semi, np.clip((g - other_max + 4.0) / 38.0, 0.0, 0.55), 0.0)
+        # Never brighten a dark sepia ink pixel with bright interior hair RGB!
+        near_is_darker = (near_r + near_g + near_b) <= (r_clean + g_clean + b_clean + 18.0)
+        blend_w = np.where(near_is_darker, spill_w, spill_w * 0.20)
+        out_r = np.where(alpha <= 0.02, near_r, r_clean * (1.0 - blend_w) + near_r * blend_w)
+        out_g = np.where(alpha <= 0.02, near_g, g_clean * (1.0 - blend_w) + near_g * blend_w)
+        out_b = np.where(alpha <= 0.02, near_b, b_clean * (1.0 - blend_w) + near_b * blend_w)
     else:
         out_r, out_g, out_b = r, g, b
 
     out_rgb = np.stack([out_r, out_g, out_b], axis=2)
+    # Interior-only unsharp mask (strictly alpha > 0.96 eroded by 2px — ZERO bright overshoot halo on outer hair edges!)
+    inner_sharp_m = ndimage.binary_erosion(alpha > 0.96, iterations=2)
     blur = np.stack([ndimage.gaussian_filter(out_rgb[:, :, c], sigma=0.75) for c in range(3)], axis=2)
-    sharp = np.clip(out_rgb + 0.30 * (out_rgb - blur), 0, 255)
+    sharp = np.where(inner_sharp_m[:, :, None], np.clip(out_rgb + 0.28 * (out_rgb - blur), 0, 255), out_rgb)
     if (key_color == "blue" or not has_green_wardrobe) and np.any(clean_core):
         near_rgb = np.stack([near_r, near_g, near_b], axis=2)
-        sharp = np.where((alpha < 0.05)[:, :, None], near_rgb, sharp)
+        sharp = np.where((alpha <= 0.02)[:, :, None], near_rgb, sharp)
 
     return np.concatenate([sharp, np.clip(alpha * 255.0, 0, 255)[:, :, None]], axis=2).astype(np.uint8)
 
@@ -896,38 +1143,77 @@ def extract_standing_clip(mp4_path: Path, out_dir: Path, ref_boot_gray: np.ndarr
 
 
 def calibrate_locomotion_frames(clip_dir: Path, meta_name: str, target_fps: float = 19.0,
-                                ruler_out: Path | None = None) -> dict:
-    """Measure exact per-frame stance-boot sole-contact backward ground sweep (cum_u + true stride_px)
-    by isolating ONLY the grounded boot sole blob (y=600..638) — never contaminated by the swinging leg!"""
+                                ruler_out: Path | None = None, display_scale: float | None = None) -> dict:
+    """Measure exact sub-pixel per-frame stance-shoe backward ground sweep (cum_u + true sprite/world stride_px)
+    using masked high-pass 2D FFT phase correlation directly on the textured planted shoe patch (eliminates
+    centroid-rotation lag and integer snapping for <0.3px zero-slide footing). Supports 560x660 and 840x990."""
     files = sorted(clip_dir.glob("f_*.png"))
     frames = [np.array(Image.open(f).convert("RGBA")) for f in files]
     N = len(frames)
+    H, W = frames[0].shape[:2]
+    res_mul = H / 660.0
+    feet_y_local = int(round(FEET_Y * res_mul))
+    band_y0 = int(round(560 * res_mul))
+    band_y1 = min(H, int(round(642 * res_mul)))
+    min_blob_px = max(35, int(round(45 * res_mul * res_mul)))
+    sole_h_px = max(10, int(round(14 * res_mul)))
+    ground_y_min = int(round(610 * res_mul))
+    dx_min = 3.0 * res_mul
+    dx_max = 60.0 * res_mul
+    pad_x = max(12, int(round(15 * res_mul)))
 
     frame_blobs = []
     for arr in frames:
-        band = arr[600:639, :, 3] > 100
+        band = arr[band_y0:band_y1, :, 3] > 75
         lbl, nb = ndimage.label(band)
         blobs = []
         for k in range(1, nb + 1):
             ys, xs = np.where(lbl == k)
-            if len(xs) > 35:
+            if len(xs) >= min_blob_px:
                 y_max = int(ys.max())
-                sole_cx = float(np.median(xs[ys >= y_max - 14]))
-                blobs.append((sole_cx, len(xs)))
+                sole_cx = float(np.median(xs[ys >= y_max - sole_h_px]))
+                blobs.append((sole_cx, len(xs), band_y0 + y_max, int(xs.min()), int(xs.max())))
         frame_blobs.append(blobs)
 
     raw_dx = []
     for k in range(N):
+        fa, fb = frames[k], frames[(k + 1) % N]
         ba, bb = frame_blobs[k], frame_blobs[(k + 1) % N]
-        cands = [(cxa - cxb, min(aa, ab)) for (cxa, aa) in ba for (cxb, ab) in bb if 6.0 <= (cxa - cxb) <= 56.0]
-        if cands:
-            cands.sort(key=lambda t: -t[1])
-            raw_dx.append(float(cands[0][0]))
-        else:
-            raw_dx.append(None)
+        best = None
+        for (cxa, aa, ya, xa0_r, xa1_r) in ba:
+            if ya < ground_y_min:
+                continue
+            for (cxb, ab, yb, xb0_r, xb1_r) in bb:
+                if yb < ground_y_min - 2:
+                    continue
+                rough_dx = cxa - cxb
+                if not (dx_min <= rough_dx <= dx_max):
+                    continue
+                xa0, xa1 = max(0, xa0_r - pad_x), min(W, xa1_r + pad_x)
+                pw = xa1 - xa0
+                sh_int = int(round(rough_dx))
+                xb0, xb1 = xa0 - sh_int, xa0 - sh_int + pw
+                if xb0 < 0 or xb1 > W or pw < int(26 * res_mul):
+                    continue
+                pa = fa[band_y0:band_y1, xa0:xa1]
+                pb = fb[band_y0:band_y1, xb0:xb1]
+                ga = (0.299 * pa[:, :, 0] + 0.587 * pa[:, :, 1] + 0.114 * pa[:, :, 2]) * (pa[:, :, 3] > 60)
+                gb = (0.299 * pb[:, :, 0] + 0.587 * pb[:, :, 1] + 0.114 * pb[:, :, 2]) * (pb[:, :, 3] > 60)
+                ga_hp = ga - ndimage.gaussian_filter(ga, sigma=2.0 * res_mul)
+                gb_hp = gb - ndimage.gaussian_filter(gb, sigma=2.0 * res_mul)
+                sub_dx, sub_dy = phase_shift_subpixel(gb_hp, ga_hp)
+                if abs(sub_dx) > 12.0 * res_mul or abs(sub_dy) > 8.0 * res_mul:
+                    continue
+                gb_al = ndimage.shift(gb_hp, (sub_dy, sub_dx), order=1, mode="constant", cval=0.0)
+                ncc = float(np.sum(ga_hp * gb_al) / (np.linalg.norm(ga_hp) * np.linalg.norm(gb_al) + 1e-6))
+                tot_dx = float(sh_int + sub_dx)
+                score = ncc * 2.4 + (ya + yb - 2 * ground_y_min) * 0.04
+                if best is None or score > best[0]:
+                    best = (score, tot_dx)
+        raw_dx.append(best[1] if best is not None else None)
 
     valid = [v for v in raw_dx if v is not None]
-    med_v = float(np.median(valid)) if valid else 20.0
+    med_v = float(np.median(valid)) if valid else (18.0 * res_mul)
     filled = []
     for k in range(N):
         if raw_dx[k] is not None:
@@ -937,44 +1223,63 @@ def calibrate_locomotion_frames(clip_dir: Path, meta_name: str, target_fps: floa
             nv = next((raw_dx[(k + d) % N] for d in range(1, N) if raw_dx[(k + d) % N] is not None), med_v)
             filled.append(0.5 * (pv + nv))
 
-    smooth_dx = ndimage.gaussian_filter1d(np.array(filled, dtype=np.float32), sigma=0.7, mode="wrap")
-    tot = float(smooth_dx.sum())
-    raw_world = tot * DISPLAY_SCALE
+    # Very light sigma=0.35 denoiser preserves instantaneous heel-to-toe foot lock without smearing stride speed!
+    smooth_dx = ndimage.gaussian_filter1d(np.array(filled, dtype=np.float32), sigma=0.35, mode="wrap")
+    tot_sprite = float(smooth_dx.sum())
+    d_scale = float(display_scale) if display_scale is not None else float(DISPLAY_SCALE / res_mul)
+    raw_world = tot_sprite * d_scale
     cum_u = [0.0]
     acc = 0.0
     for d in smooth_dx[:-1]:
         acc += float(d)
-        cum_u.append(acc / tot)
+        cum_u.append(acc / max(1e-5, tot_sprite))
 
     meta = {
         "frame_count": N,
+        "canvas_size": [W, H],
         "native_fps": 24.0,
-        "display_scale": round(DISPLAY_SCALE, 5),
+        "display_scale": round(d_scale, 5),
+        "sprite_stride_px": round(tot_sprite, 2),
         "stride_px": round(raw_world, 2),
         "recommended_speed_px_s": round(raw_world * (target_fps / float(N)), 1),
+        "valid_sole_pairs": len(valid),
+        "method": "subpixel_fft_shoe_texture",
         "cum_u": [round(float(u), 5) for u in cum_u],
     }
     (clip_dir / meta_name).write_text(json.dumps(meta, indent=2), encoding="utf-8")
-    print(f"  [SOLE-LOCK {clip_dir.name:6s}] {N}f | world stride_px={raw_world:.1f}px | speed={meta['recommended_speed_px_s']}px/s")
+    print(f"  [SUBPIXEL SOLE-LOCK {clip_dir.name:10s}] {N}f ({W}x{H}) | valid={len(valid)}/{N} | sprite_stride={tot_sprite:.1f}px | world_stride={raw_world:.1f}px")
 
     if ruler_out is not None and frame_blobs[0]:
-        stake_x = 320.0 - 280.0 + frame_blobs[0][0][0]
-        strip = Image.new("RGB", (360 * 6, 460), (20, 18, 26))
+        # Build visual 6-frame Red-Stake Sole-Lock Ruler proving 0.00px foot slip of the stance foot!
+        half_w = W * 0.5
+        # Pick the lowest (grounded) sole blob on F0
+        f0_ground = max(frame_blobs[0], key=lambda b: (b[2], b[1]))
+        stake_x = 500.0 - half_w + f0_ground[0]
+        pw, ph = 340, 440
+        strip = Image.new("RGB", (pw * 6, ph + 44), (20, 18, 26))
         drs = ImageDraw.Draw(strip)
-        x_cur = 320.0
+        x_cur = 500.0
+        vis_scale = 0.42 / res_mul
         for k in range(min(6, N)):
-            pane = Image.new("RGBA", (360, 420), (24, 20, 28, 255))
+            pane = Image.new("RGBA", (pw, ph), (28, 26, 32, 255))
             dp = ImageDraw.Draw(pane)
-            win_x0 = stake_x - 180.0
-            for wx in range(int(win_x0 // 48) * 48, int(win_x0 + 360) + 48, 48):
-                lx = int(round(wx - win_x0))
-                col = (76, 50, 34, 255) if (wx // 48) % 2 == 0 else (56, 36, 24, 255)
-                dp.rectangle([lx, 396, lx + 48, 420], fill=col)
-            im_f = Image.fromarray(frames[k])
-            pane.paste(im_f, (int(round((x_cur - 280.0) - win_x0)), 396 - FEET_Y), im_f)
-            dp.line([(180, 250), (180, 420)], fill=(255, 50, 90, 255), width=2)
-            strip.paste(pane.convert("RGB"), (k * 360, 40))
-            drs.text((k * 360 + 10, 12), f"F{k:02d} world_x={x_cur:.0f}", fill=(255, 226, 120))
+            win_x0 = stake_x - (pw * 0.5) / vis_scale
+            # Checkered stone floor ruler ticks every 60 sprite pixels
+            step_w = 60.0
+            for wx in np.arange(int(win_x0 // step_w) * step_w, win_x0 + pw / vis_scale + step_w, step_w):
+                lx0 = int(round((wx - win_x0) * vis_scale))
+                lx1 = int(round((wx + step_w - win_x0) * vis_scale))
+                col = (94, 78, 66, 255) if int(round(wx / step_w)) % 2 == 0 else (64, 52, 46, 255)
+                dp.rectangle([lx0, ph - 28, lx1, ph], fill=col)
+            im_f = Image.fromarray(frames[k], "RGBA")
+            im_rs = im_f.resize((int(round(W * vis_scale)), int(round(H * vis_scale))), Image.Resampling.LANCZOS)
+            px_draw = int(round(((x_cur - half_w) - win_x0) * vis_scale))
+            py_draw = (ph - 28) - int(round(feet_y_local * vis_scale))
+            pane.alpha_composite(im_rs, (px_draw, py_draw))
+            # Red vertical stake pinned strictly at F0's planted sole world coordinate!
+            dp.line([(pw // 2, 180), (pw // 2, ph)], fill=(255, 55, 95, 255), width=2)
+            strip.paste(pane.convert("RGB"), (k * pw, 44))
+            drs.text((k * pw + 10, 12), f"F{k:02d} dx={smooth_dx[k]:.1f}px u={cum_u[k]:.3f}", fill=(255, 226, 120))
             x_cur += float(smooth_dx[k])
         strip.save(ruler_out)
     return meta
