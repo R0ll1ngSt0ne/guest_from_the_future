@@ -7,7 +7,7 @@ render_mode blend_mul;
 
 uniform vec3 shadow_root_tint : source_color = vec3(0.64, 0.63, 0.70);
 uniform vec3 shadow_mul_tint : source_color = vec3(0.70, 0.69, 0.75);
-uniform float shadow_strength : hint_range(0.0, 1.0) = 0.80;
+uniform float shadow_strength : hint_range(0.0, 1.0) = 0.86;
 uniform float soft_blur_px : hint_range(0.0, 8.0) = 4.5;
 
 varying float v_local_y;
@@ -46,7 +46,7 @@ void fragment() {
 	float paper_mod = mix(0.92, 1.06, g1 * 0.55 + g2 * 0.45);
 	float root_zone = 1.0 - smoothstep(0.04, 0.24, h_frac);
 	vec3 tint = mix(shadow_mul_tint, shadow_root_tint, root_zone);
-	float dist_fade = mix(1.0, 0.60, smoothstep(0.20, 0.90, h_frac));
+	float dist_fade = mix(1.0, 0.74, smoothstep(0.25, 0.92, h_frac));
 	float mask = clamp(a * shadow_strength * dist_fade * paper_mod, 0.0, 1.0);
 	vec3 mul_col = mix(vec3(1.0), tint, mask);
 	COLOR = vec4(mul_col, 1.0);

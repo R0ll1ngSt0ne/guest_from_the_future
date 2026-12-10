@@ -34,5 +34,7 @@
       "fps": 35.0,
       "loop": false
     }
-  }
+  },
+  "turn_walk_exit_frame": 25,
+  "turn_walk_start_entry": 10.0
 }

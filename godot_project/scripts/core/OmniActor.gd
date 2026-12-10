@@ -65,6 +65,8 @@ var walk_back_scared_frame_idx := 0
 # Seamless stride-synchronized 180-degree pivot turning & dual-phase idle<->walk step transitions
 var turning := false
 var turn_clock := 0.0
+var turn_walk_exit_frame := -1
+var turn_walk_start_entry := 2.0
 var pending_turn_face := ""
 var pending_turn_wait := 0.0
 var starting_walk := false
@@ -140,6 +142,8 @@ func init_from_config(config_path: String) -> void:
 	indoor_calm_idle_clip = str(config.get("indoor_calm_idle_clip", ""))
 	calm_loops_min = int(config.get("calm_loops_min", 2))
 	calm_loops_max = int(config.get("calm_loops_max", 3))
+	turn_walk_exit_frame = int(config.get("turn_walk_exit_frame", -1))
+	turn_walk_start_entry = float(config.get("turn_walk_start_entry", 2.0))
 
 	expressive_idle_clips.clear()
 	for c in config.get("expressive_idle_clips", []):
@@ -1019,7 +1023,10 @@ func update_facial_and_blink(dt: float, allow_idle_variety := true) -> void:
 			# Keep current facing_right during the R->L turn clip (clip itself rotates from current facing -> opposite!)
 			sprite.scale = Vector2(display_scale if facing_right else -display_scale, display_scale)
 			var t_len := turn_arr.size()
-			var t_fps := 34.0 if (current_state == "walk" or current_state == "run" or current_state == "tiptoe") else 30.0
+			var is_walk_turn := (current_state == "walk" or current_state == "run" or current_state == "tiptoe")
+			if is_walk_turn and turn_walk_exit_frame > 0 and turn_walk_exit_frame < t_len:
+				t_len = turn_walk_exit_frame
+			var t_fps := 38.0 if is_walk_turn else 34.0
 			turn_clock += dt * t_fps
 			var tidx := int(turn_clock)
 			if tidx >= t_len:
@@ -1027,10 +1034,10 @@ func update_facial_and_blink(dt: float, allow_idle_variety := true) -> void:
 				facing_right = (pending_turn_face != "left")
 				pending_turn_face = ""
 				if current_state == "walk" and _has_clip("walk_start"):
-					# turn_v2 finishes cleanly in hands-on-hips idle_left -> enter walk_start[2] seamlessly!
+					# Dynamic loose-arms turn-to-walk handoff: skip hands-back-on-hips settle and stride straight out!
 					_ensure_clip_loaded("walk_start")
 					starting_walk = true
-					walk_start_clock = 2.0
+					walk_start_clock = turn_walk_start_entry
 					walk_dist_accum = 0.0
 					walk_frame_idx = 0
 				elif current_state == "walk" or current_state == "run" or current_state == "tiptoe":
