@@ -31,6 +31,11 @@ Call `game_pipeline.generate_omni_video()` with the exact mode for the clip type
 - **Surgical Mid-Clip Splices (`last_image=end_frame`):** To fix a specific sub-segment without disturbing strong opening/closing frames, export exact start/end RGBA atlas frames onto pure `#00FF00`, generate a `4s` 2-frame transition (`first_frame -> last_frame`), visually verify every frame, and splice between the untouched original segments (`0.00px` locked at both seams!).
 - **Resolution, Polling & Screen-Space Prop Lock:** Use `background=True` polling (`concurrency <= 2`) to prevent Windows TCP stalls and RPM bursts; use `resolution="1080p"` for tall foreground characters (`> 600px` on-screen, e.g. Gromozeka) so fine dip-pen whiskers/knuckles supersample down rather than upscaling from `720p`; always lock held props with explicit screen-space phrasing (`"hand on the LEFT SIDE OF THE IMAGE"` — never ambiguous `"upper-right hand"`).
 
+## 3b. Mandatory 300% Face/Eye & Expression-Consistency Audit (Before Matting!)
+- **Expression Consistency:** Every locomotion clip (`idle_calm`, `walk`, `walk_start`, `walk_stop_L`, `walk_stop_R`, `turn`) MUST share the **exact same neutral resting facial expression** (e.g., calm closed-mouth neutral for Alisa — NEVER open into a grin only when walking!).
+- **Dual Half-Step Stopping:** Always generate BOTH `walk_stop_L` (from `walk[0]`) and `walk_stop_R` (from `walk[half]`) on a clean 2-step Left+Right walk cycle so arbitrary click distances NEVER force an abrupt mid-frame stop.
+- **300% Tight Face/Eye Sheet:** Before matting any raw Omni `.mp4`, ALWAYS inspect BOTH a dense full-body sheet (for 2-leg/2-arm anatomical lock) AND a **300% cropped Face/Eye contact sheet of EVERY SINGLE frame** in the trimmed span — immediately reject or reroll any clip with mid-motion blinks, one-eye smears, dark-blob eyes, or lip morphs.
+
 ## 4. Physical Choreography & Cross-Body Stow Consistency
 - Keep handedness and pocket/bag physics consistent with the character's 3/4 facing direction (foreground viewer-side hand vs far hand).
 - Never let picked-up or stolen props magically vanish in thin air — animate them physically entering a pocket, coat lapel, bag, or backpack, and ensure the prompt explicitly guards against object duplication (`"strictly ONLY ONE single <item>"`).
@@ -45,4 +50,4 @@ Call `game_pipeline.generate_omni_video()` with the exact mode for the clip type
 - Render/composite walking strides using true fractional sub-pixel coordinates (`cv2.warpAffine` / Godot sub-pixel float positioning, never integer-pixel snapping) and visually verify planted-sole lock across a 10-frame tile-stake strip before shipping.
 
 ## 6. Mandatory Handoff
-After generating any raw `.mp4`, immediately follow `.agents/skills/sprite-matting-and-packing/SKILL.md` for extraction and `.agents/skills/visual-qa-and-pr-gate/SKILL.md` (Stage B `1:1` in-scene proportion check + Stage D ChatGPT Pro (`gpt-6-luna`) gate).
+After generating any raw `.mp4`, immediately follow `.agents/skills/sprite-matting-and-packing/SKILL.md` for extraction and `.agents/skills/visual-qa-and-pr-gate/SKILL.md` (Stage B `1:1` in-scene proportion check + Stage D ChatGPT Pro (`gpt-6.1-terra`) gate).

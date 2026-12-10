@@ -5,10 +5,10 @@ render_mode blend_mul;
 // Color-matched directly to the measured sunlit stone [241,208,177] -> balustrade shadow [164,139,128] ratio:
 // vec3(0.680, 0.669, 0.721) cool sky-lit lavender-slate wash with soft 9-tap penumbra & subtle paper granulation.
 
-uniform vec3 shadow_root_tint : source_color = vec3(0.57, 0.56, 0.63);
-uniform vec3 shadow_mul_tint : source_color = vec3(0.675, 0.665, 0.718);
-uniform float shadow_strength : hint_range(0.0, 1.0) = 0.92;
-uniform float soft_blur_px : hint_range(0.0, 6.0) = 3.2;
+uniform vec3 shadow_root_tint : source_color = vec3(0.64, 0.63, 0.70);
+uniform vec3 shadow_mul_tint : source_color = vec3(0.70, 0.69, 0.75);
+uniform float shadow_strength : hint_range(0.0, 1.0) = 0.80;
+uniform float soft_blur_px : hint_range(0.0, 8.0) = 4.5;
 
 varying float v_local_y;
 varying vec2 v_world_pos;
@@ -28,7 +28,7 @@ void fragment() {
 	// Match the painted balustrade's ~1.1px crispness along the planted sole/ankle/lower calf (h < 0.24),
 	// then feather softly to 3.2px airy watercolor penumbra up across the torso & head!
 	float h_frac = clamp((-v_local_y - 10.0) / 840.0, 0.0, 1.0);
-	float blur_r = mix(1.05, soft_blur_px, smoothstep(0.14, 0.58, h_frac));
+	float blur_r = mix(1.65, soft_blur_px, smoothstep(0.10, 0.55, h_frac));
 	vec2 px = TEXTURE_PIXEL_SIZE * blur_r;
 	// Smooth 9-tap Gaussian-weighted penumbra kernel (ZERO hard graphic polygon edges!)
 	float a = texture(TEXTURE, UV).a * 0.24;

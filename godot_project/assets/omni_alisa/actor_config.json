@@ -19,14 +19,19 @@
       "loop": true
     },
     "turn": {
-      "fps": 28.0
+      "fps": 28.0,
+      "loop": false
     },
     "walk_start": {
       "fps": 30.0,
       "loop": false
     },
-    "walk_stop": {
+    "walk_stop_L": {
       "fps": 34.0,
+      "loop": false
+    },
+    "walk_stop_R": {
+      "fps": 35.0,
       "loop": false
     }
   }

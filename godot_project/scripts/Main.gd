@@ -413,60 +413,63 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func command_click_walk(world_pos: Vector2, jog: bool = false) -> void:
-	if not scene_configs.has(current_scene_id):
-		return
+	if not scene_configs.has(current_scene_id): return
 	var poly: PackedVector2Array = scene_configs[current_scene_id]["walk_poly"]
 	walk_target = WalkboxHelper.clamp_to_poly(world_pos, poly)
 	player_walking = true
 	player_jogging = jog
+	if absf(walk_target.x - player_pos.x) > 4.0:
+		player_facing = "right" if walk_target.x >= player_pos.x else "left"
 	if living_scene != null and is_instance_valid(living_scene):
 		living_scene.show_click_marker(walk_target)
 
-
 func _step_click_walk(dt: float) -> void:
-	if not scene_configs.has(current_scene_id):
-		return
+	if not scene_configs.has(current_scene_id): return
 	var poly: PackedVector2Array = scene_configs[current_scene_id]["walk_poly"]
+	var fdir := Vector2(1.0 if (player_rig.facing_right if player_rig else player_facing != "left") else -1.0, 0.0)
 	if not player_walking:
 		if player_rig and player_rig.is_stopping_walk():
 			var s_spd := player_rig.get_natural_walk_speed() * player_rig.get_walk_stop_speed_mult()
 			if s_spd > 0.5:
-				var fdir := Vector2(1.0 if player_rig.facing_right else -1.0, 0.0)
 				player_pos = WalkboxHelper.slide_in_poly(player_pos, fdir * s_spd * player_scale * dt, poly)["pos"]
 				_apply_player_depth()
 		return
 	var dv := walk_target - player_pos
 	var dist := dv.length()
-	if dist <= 88.0 * player_scale and not player_jogging and player_rig and player_rig.try_begin_walk_stop(dist <= 10.0):
+	var dual_stop := (player_rig != null and not player_jogging and player_rig.has_dual_walk_stops())
+	var target_dir_x := 1.0 if player_facing != "left" else -1.0
+	var passed_target := (dv.x * target_dir_x <= 0.0)
+	var rem_dist := 0.0 if passed_target else dist
+	if dual_stop and player_rig.try_begin_walk_stop(rem_dist, player_scale, dt):
 		player_walking = false
 		_apply_player_depth()
 		return
-	if dist <= 8.0:
+	if dist <= 8.0 and not dual_stop:
 		player_pos = walk_target
 		player_walking = false
 		player_jogging = false
 		_apply_player_depth()
 		return
-	var want_face := "right" if dv.x >= 0.0 else "left"
-	player_facing = want_face
 	if player_rig:
-		player_rig.request_facing(want_face)
+		player_rig.request_facing(player_facing)
 		if player_rig.is_turning():
 			_apply_player_depth()
 			return
+	var move_vec := dv.normalized() if (not passed_target and dist > 4.0) else Vector2(target_dir_x, 0.0)
 	var base_spd := player_rig.get_run_speed() if (player_rig and player_jogging) else (player_rig.get_natural_walk_speed() if player_rig else 220.0)
 	if player_rig and not player_jogging:
 		base_spd *= player_rig.get_walk_start_speed_mult()
-	var step := minf(base_spd * player_scale * dt, dist)
+	var step := (base_spd * player_scale * dt) if dual_stop else minf(base_spd * player_scale * dt, dist)
 	var prev_pos := player_pos
-	var res := WalkboxHelper.slide_in_poly(player_pos, dv.normalized() * step, poly)
+	var res := WalkboxHelper.slide_in_poly(player_pos, move_vec * step, poly)
 	player_pos = res["pos"]
-	var actual_delta := player_pos - prev_pos
 	var moved := float(res["dist"])
 	if player_rig and moved > 0.1:
-		var mdir := actual_delta.normalized()
+		var mdir := (player_pos - prev_pos).normalized()
 		if player_jogging: player_rig.advance_run_distance(moved, player_scale, mdir)
 		else: player_rig.advance_walk_distance(moved, player_scale, mdir)
+	elif dual_stop and rem_dist <= 8.0 and player_rig and not player_rig.is_starting_walk():
+		player_rig.advance_walk_distance(base_spd * player_scale * dt, player_scale, move_vec)
 	_apply_player_depth()
 
 
@@ -619,17 +622,14 @@ func _set_cam_focus(world_center: Vector2, zoom_val := 1.15) -> void:
 	_cam_target_pos = world_center
 	_cam_target_zoom = zoom_val
 
-
 func _clear_cam_focus() -> void:
 	_cam_focus_active = false
 	_cam_target_pos = Vector2(960.0, 540.0)
 	_cam_target_zoom = 1.0
 
-
 func _shake_cam(amp: float, dur: float) -> void:
 	_cam_shake_amp = amp
 	_cam_shake_t = dur
-
 
 func _update_camera(dt: float) -> void:
 	var target_z := _cam_target_zoom if (_cam_focus_active and dynamic_cam_enabled) else 1.0

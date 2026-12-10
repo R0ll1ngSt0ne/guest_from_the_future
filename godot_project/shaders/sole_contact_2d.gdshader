@@ -17,8 +17,8 @@ void vertex() {
 
 void fragment() {
 	float h_px = max(0.0, -v_local_y);
-	// Strictly hugs grounded rubber soles (h <= 18 atlas px), smoothly fading to 0 for airborne lifted shoes!
-	float ground_band = 1.0 - smoothstep(14.0, 32.0, h_px);
+	// Hugs BOTH planted flat soles and perspective-higher heel-strike soles (h <= 46 atlas px), fading softly to 0 on lifted swings!
+	float ground_band = 1.0 - smoothstep(22.0, 48.0, h_px);
 	if (ground_band <= 0.001) {
 		COLOR = vec4(1.0, 1.0, 1.0, 1.0);
 	} else {

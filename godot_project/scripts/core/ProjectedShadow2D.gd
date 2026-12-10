@@ -70,9 +70,9 @@ func sync_to_actor(actor_scale: float) -> void:
 	if src.texture is AtlasTexture:
 		var at := src.texture as AtlasTexture
 		var orig_h := at.region.size.y + at.margin.size.y
-		# Subtract 20 atlas px (~10.5 screen px) from alpha>=1 bbox bottom to lock the projection plane
-		# directly onto the solid planted heel/sole midline (eliminates AA fringe + 3/4 shoe-depth gap)!
-		var bot_px := at.margin.position.y + at.region.size.y - 22.0
+		# Subtract 25 atlas px (~13 screen px) from alpha>=1 bbox bottom so BOTH flat-foot AND wide heel-strike
+		# stances anchor their cast shadow flush inside the solid planted heel/sole with 0.00px light gap!
+		var bot_px := at.margin.position.y + at.region.size.y - 25.0
 		y_sole_local = (bot_px - orig_h * 0.5) + src.offset.y
 	var x_axis := Vector2(sx, 0.0)
 	var y_axis := Vector2(-sy * shadow_shear, -sy * shadow_squash)

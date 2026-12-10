@@ -142,8 +142,8 @@ func _run_sequence() -> void:
 	# 1. Capture crisp standing calm idle still at spawn (x=420, y=945)
 	await _capture_png(_out_dir + "/live_01_idle_spawn.png")
 
-	# 2. Simulate real mouse click on right terrace (x=1740, y=968)
-	_main.command_click_walk(Vector2(1740.0, 968.0))
+	# 2. Simulate real mouse click on right terrace (x=1790, y=968 so Alisa crosses cleanly behind foreground leaves past x=1690!)
+	_main.command_click_walk(Vector2(1790.0, 968.0))
 	var seq_idx := 0
 	var captured_mid := false
 	var captured_leaves := false
@@ -162,7 +162,7 @@ func _run_sequence() -> void:
 		if not captured_mid and _main.player_pos.x >= 802.0:
 			captured_mid = true
 			await _capture_png(_out_dir + "/live_02_walk_open_stone.png")
-		if not captured_leaves and _main.player_pos.x >= 1690.0:
+		if not captured_leaves and _main.player_pos.x >= 1620.0:
 			captured_leaves = true
 			await _capture_png(_out_dir + "/live_03_walk_behind_leaves.png")
 		if captured_leaves and not _main.player_walking:
@@ -173,7 +173,7 @@ func _run_sequence() -> void:
 	var ret_t := 0.0
 	var captured_flowers := false
 	var captured_left_open := false
-	while ret_t < 4.6 and _main.player_walking:
+	while ret_t < 6.0 and _main.player_walking:
 		await _main.get_tree().process_frame
 		var dt := minf(float(_main.get_process_delta_time()), 0.05)
 		ret_t += dt
