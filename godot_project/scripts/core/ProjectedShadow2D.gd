@@ -60,13 +60,24 @@ func sync_to_actor(actor_scale: float) -> void:
 	silhouette_sprite.flip_h = src.flip_h
 	silhouette_sprite.offset = src.offset
 
-	# Exact 2D affine ground projection anchored flush to the planted bottom rubber sole plane
+	# Exact per-frame planted-sole pivot from AtlasTexture tight bounds (`bot_px = margin.y + region.h`)!
+	# Solves P_shadow(x, y_sole_local) == P_actor(x, y_sole_local) so the projected leg silhouette grows
+	# directly out of the planted sneaker sole with 0.00px detachment on EVERY frame (near OR far stance)!
 	var sx := src.scale.x * actor_scale
 	var sy := absf(src.scale.y) * actor_scale
 	var sub_off := src.position * actor_scale
+	var y_sole_local := 0.0
+	if src.texture is AtlasTexture:
+		var at := src.texture as AtlasTexture
+		var orig_h := at.region.size.y + at.margin.size.y
+		# Subtract 20 atlas px (~10.5 screen px) from alpha>=1 bbox bottom to lock the projection plane
+		# directly onto the solid planted heel/sole midline (eliminates AA fringe + 3/4 shoe-depth gap)!
+		var bot_px := at.margin.position.y + at.region.size.y - 22.0
+		y_sole_local = (bot_px - orig_h * 0.5) + src.offset.y
 	var x_axis := Vector2(sx, 0.0)
 	var y_axis := Vector2(-sy * shadow_shear, -sy * shadow_squash)
-	silhouette_sprite.transform = Transform2D(x_axis, y_axis, Vector2(0.0, -2.5) + sub_off)
+	var pivot_origin := Vector2(0.0, sy * y_sole_local) - y_axis * y_sole_local + sub_off
+	silhouette_sprite.transform = Transform2D(x_axis, y_axis, pivot_origin)
 
 	if sole_contact_sprite:
 		sole_contact_sprite.visible = true

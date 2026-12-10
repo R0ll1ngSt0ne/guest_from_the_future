@@ -179,7 +179,7 @@ func _build_world_tree() -> void:
 	player_root.add_child(player_rig)
 
 	player_shadow = ProjectedShadow2D.new()
-	player_shadow.setup(player_rig, -0.88, 0.34)
+	player_shadow.setup(player_rig, -0.785, 0.36)
 	player_root.add_child(player_shadow)
 
 	fg_occluder_layer = Node2D.new()
@@ -424,10 +424,23 @@ func command_click_walk(world_pos: Vector2, jog: bool = false) -> void:
 
 
 func _step_click_walk(dt: float) -> void:
-	if not player_walking or not scene_configs.has(current_scene_id):
+	if not scene_configs.has(current_scene_id):
+		return
+	var poly: PackedVector2Array = scene_configs[current_scene_id]["walk_poly"]
+	if not player_walking:
+		if player_rig and player_rig.is_stopping_walk():
+			var s_spd := player_rig.get_natural_walk_speed() * player_rig.get_walk_stop_speed_mult()
+			if s_spd > 0.5:
+				var fdir := Vector2(1.0 if player_rig.facing_right else -1.0, 0.0)
+				player_pos = WalkboxHelper.slide_in_poly(player_pos, fdir * s_spd * player_scale * dt, poly)["pos"]
+				_apply_player_depth()
 		return
 	var dv := walk_target - player_pos
 	var dist := dv.length()
+	if dist <= 88.0 * player_scale and not player_jogging and player_rig and player_rig.try_begin_walk_stop(dist <= 10.0):
+		player_walking = false
+		_apply_player_depth()
+		return
 	if dist <= 8.0:
 		player_pos = walk_target
 		player_walking = false
@@ -438,20 +451,22 @@ func _step_click_walk(dt: float) -> void:
 	player_facing = want_face
 	if player_rig:
 		player_rig.request_facing(want_face)
+		if player_rig.is_turning():
+			_apply_player_depth()
+			return
 	var base_spd := player_rig.get_run_speed() if (player_rig and player_jogging) else (player_rig.get_natural_walk_speed() if player_rig else 220.0)
+	if player_rig and not player_jogging:
+		base_spd *= player_rig.get_walk_start_speed_mult()
 	var step := minf(base_spd * player_scale * dt, dist)
 	var prev_pos := player_pos
-	var poly: PackedVector2Array = scene_configs[current_scene_id]["walk_poly"]
 	var res := WalkboxHelper.slide_in_poly(player_pos, dv.normalized() * step, poly)
 	player_pos = res["pos"]
 	var actual_delta := player_pos - prev_pos
 	var moved := float(res["dist"])
 	if player_rig and moved > 0.1:
 		var mdir := actual_delta.normalized()
-		if player_jogging:
-			player_rig.advance_run_distance(moved, player_scale, mdir)
-		else:
-			player_rig.advance_walk_distance(moved, player_scale, mdir)
+		if player_jogging: player_rig.advance_run_distance(moved, player_scale, mdir)
+		else: player_rig.advance_walk_distance(moved, player_scale, mdir)
 	_apply_player_depth()
 
 
@@ -633,14 +648,11 @@ func _update_camera(dt: float) -> void:
 
 
 func _load_tex(path: String) -> Texture2D:
-	if path == "":
-		return null
-	if _tex_cache.has(path):
-		return _tex_cache[path]
+	if path == "": return null
+	if _tex_cache.has(path): return _tex_cache[path]
 	var tex := StoryboardBase.load_tex(path)
 	_tex_cache[path] = tex
 	return tex
-
 
 func _select_item(item_id: String) -> void: selected_item = item_id
 func _set_inventory_open(_open: bool, _pin := false) -> void: pass
@@ -653,11 +665,9 @@ func _cycle_resolution(step: int) -> void: display_mgr.cycle_resolution(step)
 func _on_display_changed() -> void:
 	if settings_modal: settings_modal.refresh_buttons()
 
-
 func _autosave_progress() -> void:
 	if save_mgr and not qa_capture_mode and current_scene_id != "":
 		save_mgr.save_slot(self, "autosave")
-
 
 func _load_gameplay_settings() -> void:
 	var cf := ConfigFile.new()
@@ -665,10 +675,8 @@ func _load_gameplay_settings() -> void:
 		dynamic_cam_enabled = bool(cf.get_value("gameplay", "dynamic_cam", true))
 		dialogue_ui_style = str(cf.get_value("gameplay", "dialogue_ui_style", "thought_cloud"))
 
-
 func _save_gameplay_settings() -> void:
-	if qa_capture_mode:
-		return
+	if qa_capture_mode: return
 	var cf := ConfigFile.new()
 	cf.load(SETTINGS_CFG_PATH)
 	cf.set_value("gameplay", "dynamic_cam", dynamic_cam_enabled)

@@ -5,9 +5,9 @@ render_mode blend_mul;
 // Adds tight physical ambient occlusion strictly along the bottom 3-4px rubber-tread crease
 // where planted shoes touch the sunlit stone, keeping the main cast shadow airy and luminous!
 
-uniform vec3 ao_mul_tint : source_color = vec3(0.36, 0.32, 0.31);
-uniform float ao_strength : hint_range(0.0, 1.0) = 0.96;
-uniform float blur_px : hint_range(0.0, 16.0) = 9.0;
+uniform vec3 ao_mul_tint : source_color = vec3(0.54, 0.53, 0.59);
+uniform float ao_strength : hint_range(0.0, 1.0) = 0.84;
+uniform float blur_px : hint_range(0.0, 16.0) = 8.0;
 
 varying float v_local_y;
 
@@ -17,9 +17,8 @@ void vertex() {
 
 void fragment() {
 	float h_px = max(0.0, -v_local_y);
-	// Covers both near (h~0) and perspective-higher back planted soles (h~28 atlas px = 14 screen px),
-	// while smoothly fading to 0 when a walking foot lifts higher mid-stride!
-	float ground_band = 1.0 - smoothstep(24.0, 54.0, h_px);
+	// Strictly hugs grounded rubber soles (h <= 18 atlas px), smoothly fading to 0 for airborne lifted shoes!
+	float ground_band = 1.0 - smoothstep(14.0, 32.0, h_px);
 	if (ground_band <= 0.001) {
 		COLOR = vec4(1.0, 1.0, 1.0, 1.0);
 	} else {

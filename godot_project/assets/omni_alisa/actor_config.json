@@ -15,7 +15,19 @@
       "fps": 24.0
     },
     "walk": {
-      "fps": 24.0
+      "fps": 24.0,
+      "loop": true
+    },
+    "turn": {
+      "fps": 28.0
+    },
+    "walk_start": {
+      "fps": 30.0,
+      "loop": false
+    },
+    "walk_stop": {
+      "fps": 34.0,
+      "loop": false
     }
   }
 }
