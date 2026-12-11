@@ -35,6 +35,6 @@
       "loop": false
     }
   },
-  "turn_walk_exit_frame": 25,
-  "turn_walk_start_entry": 10.0
+  "turn_walk_exit_frame": 23,
+  "turn_walk_start_entry": 22.0
 }
