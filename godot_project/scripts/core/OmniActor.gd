@@ -67,6 +67,8 @@ var turning := false
 var turn_clock := 0.0
 var turn_walk_exit_frame := -1
 var turn_walk_start_entry := 2.0
+var walk_start_exit_walk_frame := 0
+var walk_stop_R_trigger_frame := -1
 var pending_turn_face := ""
 var pending_turn_wait := 0.0
 var starting_walk := false
@@ -98,6 +100,7 @@ var line_elapsed := 0.0
 var active_idle_clip := "idle_calm"
 var calm_loops_remaining := 2
 var last_expressive_idle := ""
+var idle_seq: IdleSequencer = IdleSequencer.new()
 
 var active_talk_clip := "talk_open"
 var queued_talk_clips: Array[String] = []
@@ -144,6 +147,8 @@ func init_from_config(config_path: String) -> void:
 	calm_loops_max = int(config.get("calm_loops_max", 3))
 	turn_walk_exit_frame = int(config.get("turn_walk_exit_frame", -1))
 	turn_walk_start_entry = float(config.get("turn_walk_start_entry", 2.0))
+	walk_start_exit_walk_frame = int(config.get("walk_start_exit_walk_frame", 0))
+	walk_stop_R_trigger_frame = int(config.get("walk_stop_R_trigger_frame", -1))
 
 	expressive_idle_clips.clear()
 	for c in config.get("expressive_idle_clips", []):
@@ -194,6 +199,7 @@ func init_from_config(config_path: String) -> void:
 	sprite.z_index = 2
 	add_child(sprite)
 
+	idle_seq.configure(config, calm_idle_clip)
 	active_idle_clip = calm_idle_clip
 	active_idle_anim = calm_idle_clip
 	var init_arr: Array = _get_clip(calm_idle_clip)
@@ -329,7 +335,7 @@ func _is_core_clip(cname: String) -> bool:
 		return true
 	if cname == "walk_back_scared" and current_state == "walk_back_scared":
 		return true
-	if cname == _active_calm_idle() or cname == active_idle_clip or cname == active_talk_clip or cname == active_action_clip:
+	if cname == _active_calm_idle() or cname == active_idle_clip or cname == idle_seq.current_clip or cname == active_talk_clip or cname == active_action_clip:
 		return true
 	if cname in queued_talk_clips:
 		return true
@@ -502,17 +508,50 @@ func is_stopping_walk() -> bool:
 	return stopping_walk
 
 
+func _clip_len(cname: String) -> int:
+	return _get_clip(cname).size()
+
+
+func _clip_fps(cname: String, fallback: float = 24.0) -> float:
+	if clip_defs_cfg.has(cname) and typeof(clip_defs_cfg[cname]) == TYPE_DICTIONARY:
+		return float((clip_defs_cfg[cname] as Dictionary).get("fps", fallback))
+	return fallback
+
+
+func is_in_expressive_idle() -> bool:
+	return idle_seq.is_in_expressive_idle()
+
+
+func is_concluding_idle() -> bool:
+	return idle_seq.is_concluding()
+
+
+func request_idle_interrupt(fast: bool = false) -> bool:
+	return idle_seq.request_interrupt(fast, Callable(self, "_clip_len"))
+
+
+func queue_next_idle(idle_id: String) -> void:
+	idle_seq.queue_next_idle(idle_id)
+
+
+func force_start_idle(idle_id: String) -> bool:
+	return idle_seq.force_start_idle(idle_id, _active_calm_idle())
+
+
 func get_walk_start_speed_mult() -> float:
 	if not starting_walk:
 		return 1.0
 	var ws_arr: Array = _get_clip("walk_start")
 	if ws_arr.is_empty():
 		return 1.0
-	# Frames 0..14: hands lowering off hips + weight shift while both sneakers remain planted (0.0 drift!).
-	# Frames 15..23: smooth organic push-off into walk[0] passing velocity!
-	if walk_start_clock < 15.0:
+	# Frames 0..13: hands lowering off hips + weight shift while both sneakers remain planted (0.0 drift!).
+	# Frames 14..25: smooth organic push-off acceleration into full stride velocity (1.0x from frame 25..end -> walk[0]!).
+	if walk_start_clock < 14.0:
 		return 0.0
-	var t := clampf((walk_start_clock - 15.0) / maxf(1.0, float(ws_arr.size()) - 15.0), 0.0, 1.0)
+	var ramp_end := minf(25.0, float(ws_arr.size()))
+	if walk_start_clock >= ramp_end:
+		return 1.0
+	var t := clampf((walk_start_clock - 14.0) / maxf(1.0, ramp_end - 14.0), 0.0, 1.0)
 	return t * t * (3.0 - 2.0 * t)
 
 
@@ -545,7 +584,7 @@ func try_begin_walk_stop(rem_dist_world: float, actor_scale: float, dt: float = 
 		return false
 	var w_arr: Array = _get_clip("walk")
 	var n := maxi(1, w_arr.size())
-	var half := n / 2
+	var half := walk_stop_R_trigger_frame if (walk_stop_R_trigger_frame > 0 and walk_stop_R_trigger_frame < n) else (n / 2)
 	var at_L := (walk_frame_idx <= 2 or walk_frame_idx >= n - 2)
 	var at_R := (absi(walk_frame_idx - half) <= 2)
 	if rem_dist_world <= 16.0:
@@ -811,9 +850,11 @@ func set_rig_state(target_state: String, p_emotion: String, p_viseme: String, p_
 			active_idle_clip = _active_calm_idle()
 			active_idle_anim = active_idle_clip
 			calm_loops_remaining = randi_range(calm_loops_min, calm_loops_max)
+			idle_seq.reset_to_calm(active_idle_clip)
 			starting_walk = false
 			clock = 0.0
 		elif target_state == "talk":
+			idle_seq.reset_to_calm(_active_calm_idle())
 			stopping_walk = false
 			if prev != "talk":
 				if queued_talk_clips.is_empty():
@@ -821,6 +862,7 @@ func set_rig_state(target_state: String, p_emotion: String, p_viseme: String, p_
 					last_talk_clip = active_talk_clip
 				clock = 0.0
 		elif target_state == "walk" or target_state == "walk_shout":
+			idle_seq.reset_to_calm(_active_calm_idle())
 			stopping_walk = false
 			if prev != "walk" and prev != "walk_shout":
 				walk_dist_accum = 0.0
@@ -1026,7 +1068,7 @@ func update_facial_and_blink(dt: float, allow_idle_variety := true) -> void:
 			var is_walk_turn := (current_state == "walk" or current_state == "run" or current_state == "tiptoe")
 			if is_walk_turn and turn_walk_exit_frame > 0 and turn_walk_exit_frame < t_len:
 				t_len = turn_walk_exit_frame
-			var t_fps := 38.0 if is_walk_turn else 34.0
+			var t_fps := 48.0 if is_walk_turn else 40.0
 			turn_clock += dt * t_fps
 			var tidx := int(turn_clock)
 			if tidx >= t_len:
@@ -1071,14 +1113,18 @@ func update_facial_and_blink(dt: float, allow_idle_variety := true) -> void:
 			var prev_ws := int(walk_start_clock)
 			walk_start_clock += dt * WALK_START_FPS
 			var ws_idx := int(walk_start_clock)
-			if prev_ws < 14 and ws_idx >= 14:
+			if (prev_ws < 14 and ws_idx >= 14) or (prev_ws < 34 and ws_idx >= 34):
 				footstep_hit.emit(global_position)
 			if ws_idx >= ws_arr.size():
 				starting_walk = false
 				walk_start_clock = 0.0
-				walk_dist_accum = 0.0
-				walk_frame_idx = 0
-				footstep_hit.emit(global_position)
+				var w_sz := maxi(1, _get_clip("walk").size())
+				var exit_f := clampi(walk_start_exit_walk_frame, 0, w_sz - 1)
+				walk_frame_idx = exit_f
+				if exit_f > 0 and exit_f < walk_cum_u.size():
+					walk_dist_accum = walk_cum_u[exit_f] * walk_stride_px
+				else:
+					walk_dist_accum = 0.0
 			else:
 				sprite.texture = ws_arr[ws_idx]
 				return
@@ -1248,6 +1294,26 @@ func update_facial_and_blink(dt: float, allow_idle_variety := true) -> void:
 		return
 
 	var calm_key := _active_calm_idle()
+	if idle_seq.has_expressive_idles():
+		var step_res := idle_seq.step(
+			dt,
+			allow_idle_variety,
+			calm_key,
+			Callable(self, "_clip_len"),
+			Callable(self, "_clip_fps"),
+			Callable(self, "preload_clips_async")
+		)
+		active_idle_clip = str(step_res["clip"])
+		active_idle_anim = active_idle_clip
+		var sarr: Array = _get_clip(active_idle_clip)
+		if sarr.is_empty():
+			sarr = _get_clip(calm_key)
+		if not sarr.is_empty():
+			var fi := clampi(int(step_res["frame"]), 0, sarr.size() - 1)
+			clock = float(fi)
+			sprite.texture = sarr[fi]
+		return
+
 	var expr_pool := _active_expressive_idles()
 	var iarr: Array = _get_clip(active_idle_clip)
 	if iarr.is_empty():

@@ -12,7 +12,7 @@ const START_SCENE_ID := "scene_01_terrace"
 # Mirror of tools/game_pipeline.py:CANONICAL_HEIGHT_M & docs/ART_AND_DESIGN_BIBLE.md
 const CANONICAL_HEIGHT_M := {
 	"alisa":          {"standing_m": 1.38, "seated_mult": 0.74, "kneeling_mult": 0.62, "head_frac": 0.155},
-	"prof_rrrr":      {"standing_m": 0.34, "seated_mult": 0.85, "kneeling_mult": 0.78, "head_frac": 0.340},
+	"prof_rrrr":      {"standing_m": 0.62, "seated_mult": 0.85, "kneeling_mult": 0.78, "head_frac": 0.340},
 	"seleznyov":      {"standing_m": 1.84, "seated_mult": 0.73, "kneeling_mult": 0.60, "head_frac": 0.128},
 	"gromozeka":      {"standing_m": 2.35, "seated_mult": 0.74, "kneeling_mult": 0.65, "head_frac": 0.210},
 	"poloskov":       {"standing_m": 1.72, "seated_mult": 0.73, "kneeling_mult": 0.60, "head_frac": 0.130},

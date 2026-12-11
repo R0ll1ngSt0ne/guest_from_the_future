@@ -169,6 +169,7 @@ func _build_world_tree() -> void:
 
 	actor_layer = Node2D.new()
 	actor_layer.z_index = 40
+	actor_layer.y_sort_enabled = true
 	world_root.add_child(actor_layer)
 
 	player_root = Node2D.new()
@@ -310,7 +311,7 @@ func load_scene(scene_id: String, from_scene := "", autosave := true) -> void:
 	if scene_id == "scene_01_terrace":
 		living_scene = TerraceLivingScene.new()
 		bg_layer.add_child(living_scene)
-		living_scene.setup(fg_occluder_layer, audio)
+		living_scene.setup(fg_occluder_layer, audio, actor_layer, cfg)
 
 	var spawns: Dictionary = cfg.get("spawn", {})
 	var spawn_pos: Vector2 = spawns.get(from_scene, spawns.get("default", Vector2(540.0, 885.0)))
@@ -451,10 +452,11 @@ func _step_click_walk(dt: float) -> void:
 		_apply_player_depth()
 		return
 	if player_rig:
+		if player_rig.request_idle_interrupt(player_jogging):
+			_apply_player_depth(); return
 		player_rig.request_facing(player_facing)
 		if player_rig.is_turning():
-			_apply_player_depth()
-			return
+			_apply_player_depth(); return
 	var move_vec := dv.normalized() if (not passed_target and dist > 4.0) else Vector2(target_dir_x, 0.0)
 	var base_spd := player_rig.get_run_speed() if (player_rig and player_jogging) else (player_rig.get_natural_walk_speed() if player_rig else 220.0)
 	if player_rig and not player_jogging:
@@ -474,19 +476,19 @@ func _step_click_walk(dt: float) -> void:
 
 
 func _update_player_rig(dt: float) -> void:
-	if not player_rig:
-		return
+	if not player_rig: return
+	if (player_walking or kb_nav.is_kb_moving) and player_rig.is_in_expressive_idle():
+		player_rig.request_idle_interrupt(player_jogging)
 	var st := "idle"
-	if player_walking or kb_nav.is_kb_moving:
+	if (player_walking or kb_nav.is_kb_moving) and not player_rig.is_concluding_idle():
 		st = "run" if player_jogging else ("tiptoe" if player_tiptoeing else "walk")
 	elif audio.is_speaking and audio.get_speaker(audio.current_vo_id) == "alisa":
 		st = "talk"
 	var emo := player_forced_emotion if player_forced_emotion != "" else active_emotion
 	var vis := audio.get_rhubarb_viseme() if st == "talk" else "X"
 	player_rig.set_rig_state(st, emo, vis, 1.0)
-	player_rig.update_facial_and_blink(dt, st == "talk")
-	if player_shadow:
-		player_shadow.sync_to_actor(player_scale)
+	player_rig.update_facial_and_blink(dt, st == "idle")
+	if player_shadow: player_shadow.sync_to_actor(player_scale)
 
 
 func _place_player(pos: Vector2, face: String) -> void:
@@ -685,15 +687,13 @@ func _save_gameplay_settings() -> void:
 
 
 func _show_toast(msg: String, dur := 2.6) -> void:
-	if toast_panel == null or toast_lbl == null:
-		return
+	if toast_panel == null or toast_lbl == null: return
 	toast_lbl.text = msg
 	toast_panel.visible = true
 	toast_panel.modulate.a = 1.0
 	toast_panel.reset_size()
 	toast_panel.position.x = clampf(960.0 - toast_panel.size.x * 0.5, 40.0, 1880.0 - toast_panel.size.x)
-	if _toast_tween and _toast_tween.is_valid():
-		_toast_tween.kill()
+	if _toast_tween and _toast_tween.is_valid(): _toast_tween.kill()
 	_toast_tween = create_tween()
 	_toast_tween.tween_interval(dur)
 	_toast_tween.tween_property(toast_panel, "modulate:a", 0.0, 0.35)

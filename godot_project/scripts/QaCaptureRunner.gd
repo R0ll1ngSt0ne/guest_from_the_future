@@ -98,27 +98,32 @@ func _run_demo_record() -> void:
 	layer.add_child(cur)
 	_main.add_child(layer)
 
-	# 1. Brief serene opening beat (morning breeze, birds, idle breathing, monorail approaching)
-	await _wait_seconds(1.8)
+	# 1. Opening beat: Alisa naturally glances at her wrist-comm, then pulls out her glass tablet!
+	if _main.player_rig:
+		_main.player_rig.force_start_idle("idle_watch")
+	await _wait_seconds(2.35)
+	if _main.player_rig:
+		_main.player_rig.force_start_idle("idle_tablet")
+	await _wait_seconds(3.6)
 
-	# 2. Click sunlit right flagstones -> Alisa walks smoothly RIGHT behind flowers & broad green leaf!
-	await _glide_cursor_and_click(cur, Vector2(1655.0, 965.0), 0.85)
+	# 2. Click sunlit right flagstones beside Prof. Rrrr MID-TABLET -> Alisa smoothly stows tablet back into backpack, then walks RIGHT!
+	await _glide_cursor_and_click(cur, Vector2(1305.0, 954.0), 0.75)
 	var captured_hero := false
 	var t_walk := 0.0
-	while _main.player_walking and t_walk < 8.5:
+	while _main.player_walking and t_walk < 11.0:
 		await _main.get_tree().process_frame
 		t_walk += minf(float(_main.get_process_delta_time()), 0.05)
-		if not captured_hero and _main.player_pos.x >= 1080.0:
+		if not captured_hero and _main.player_pos.x >= 960.0:
 			captured_hero = true
 			await _capture_png(_out_dir + "/demo_live_hero_frame.png")
 
-	# 3. Calm pause on right terrace while dome chime & traffic breathe naturally
-	await _wait_seconds(1.5)
+	# 3. Calm pause beside Prof. Rrrr (watching him distracted on his tablet!)
+	await _wait_seconds(2.1)
 
-	# 4. Click sunlit left terrace near conservatory arch -> Alisa turns & walks smoothly LEFT!
-	await _glide_cursor_and_click(cur, Vector2(495.0, 956.0), 0.95)
+	# 4. Click sunlit left terrace near conservatory arch -> Alisa turns toward camera & walks smoothly LEFT!
+	await _glide_cursor_and_click(cur, Vector2(515.0, 956.0), 0.85)
 	var t_ret := 0.0
-	while _main.player_walking and t_ret < 8.5:
+	while _main.player_walking and t_ret < 9.5:
 		await _main.get_tree().process_frame
 		t_ret += minf(float(_main.get_process_delta_time()), 0.05)
 
@@ -139,10 +144,22 @@ func _run_sequence() -> void:
 	for _i in range(24):
 		await _main.get_tree().process_frame
 
-	# 1. Capture crisp standing calm idle still at spawn (x=420, y=945)
+	# 1. Capture crisp standing calm idle still at spawn (x=420, y=946) + Prof. Rrrr by right railing
 	await _capture_png(_out_dir + "/live_01_idle_spawn.png")
 
-	# 2. Simulate real mouse click on right terrace (x=1790, y=968 so Alisa crosses cleanly behind foreground leaves past x=1690!)
+	# 1b. Capture Alisa actively using her glass tablet & checking her wrist-comm in native 1080p Vulkan!
+	if _main.player_rig:
+		_main.player_rig.force_clip_for_qa("idle_tablet_loop", 18)
+		await _wait_seconds(0.08)
+		await _capture_png(_out_dir + "/live_06_alisa_tablet_idle.png")
+		_main.player_rig.force_clip_for_qa("idle_watch", 20)
+		await _wait_seconds(0.08)
+		await _capture_png(_out_dir + "/live_07_alisa_watch_idle.png")
+		_main.player_rig.qa_locked_clip = ""
+		_main.player_rig.qa_locked_frame = -1
+		await _wait_seconds(0.06)
+
+	# 2. Simulate real mouse click on right terrace (x=1320, y=954 beside Prof. Rrrr, then past leaves!)
 	_main.command_click_walk(Vector2(1790.0, 968.0))
 	var seq_idx := 0
 	var captured_mid := false

@@ -55,9 +55,10 @@ var _plant_anims: Array[Dictionary] = []  # {sprite, frames, fps, t}
 # Subtle click-to-walk ground pulse indicator
 var _click_ring_pos := Vector2.ZERO
 var _click_ring_t := 99.0
+var prof_rrrr_npc: ProfRrrrNpc = null
 
 
-func setup(fg_occluder_layer: Node2D, audio_dir: AudioDirector = null) -> void:
+func setup(fg_occluder_layer: Node2D, audio_dir: AudioDirector = null, actor_parent: Node2D = null, scene_cfg: Dictionary = {}) -> void:
 	_fg_parent = fg_occluder_layer
 	_audio = audio_dir
 	_qa_mode = ("--qa-capture" in OS.get_cmdline_user_args())
@@ -76,6 +77,11 @@ func setup(fg_occluder_layer: Node2D, audio_dir: AudioDirector = null) -> void:
 	_load_monorail_atlas()
 	_load_citizen_atlases()
 	_spawn_organic_plaza_citizens()
+	if actor_parent != null and not scene_cfg.is_empty():
+		prof_rrrr_npc = ProfRrrrNpc.new()
+		prof_rrrr_npc.name = "ProfRrrrNpc"
+		actor_parent.add_child(prof_rrrr_npc)
+		prof_rrrr_npc.setup(scene_cfg, Vector2(1505.0, 950.0))
 
 
 func _make_spatial_player(parent_node: Node, sfx_rel: String, pitch: float, max_dist: float, pan_str: float) -> AudioStreamPlayer2D:
@@ -154,6 +160,9 @@ func _init_traffic_schedules() -> void:
 
 
 func cleanup() -> void:
+	if prof_rrrr_npc != null and is_instance_valid(prof_rrrr_npc):
+		prof_rrrr_npc.queue_free()
+		prof_rrrr_npc = null
 	for sp in _fg_sprites:
 		if is_instance_valid(sp):
 			sp.queue_free()

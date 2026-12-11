@@ -4,15 +4,96 @@
   "high_dpi_crisp": true,
   "walk_speed_boost": 1.12,
   "calm_idle_clip": "idle_calm",
-  "calm_loops_min": 2,
-  "calm_loops_max": 3,
-  "expressive_idle_clips": [],
+  "calm_loops_min": 1,
+  "calm_loops_max": 2,
+  "expressive_idle_clips": [
+    "idle_watch",
+    "idle_look_sky",
+    "idle_strap_adjust",
+    "idle_toe_tap"
+  ],
+  "expressive_idles": [
+    {
+      "id": "idle_watch",
+      "type": "gesture",
+      "clip": "idle_watch",
+      "weight": 1.25,
+      "fps": 18.0,
+      "rewind_cutoff": 0.35
+    },
+    {
+      "id": "idle_tablet",
+      "type": "sustained",
+      "in_clip": "idle_tablet_in",
+      "loop_clip": "idle_tablet_loop",
+      "out_clip": "idle_tablet_out",
+      "weight": 1.50,
+      "in_fps": 22.0,
+      "loop_fps": 16.0,
+      "out_fps": 23.0,
+      "loop_min": 1,
+      "loop_max": 2,
+      "rewind_cutoff": 0.35
+    },
+    {
+      "id": "idle_look_sky",
+      "type": "gesture",
+      "clip": "idle_look_sky",
+      "weight": 1.00,
+      "fps": 16.0,
+      "rewind_cutoff": 0.35
+    },
+    {
+      "id": "idle_strap_adjust",
+      "type": "gesture",
+      "clip": "idle_strap_adjust",
+      "weight": 1.00,
+      "fps": 16.0,
+      "rewind_cutoff": 0.35
+    },
+    {
+      "id": "idle_toe_tap",
+      "type": "gesture",
+      "clip": "idle_toe_tap",
+      "weight": 0.90,
+      "fps": 16.0,
+      "rewind_cutoff": 0.35
+    }
+  ],
   "default_talk_clips": [
     "idle_calm"
   ],
   "clips": {
     "idle_calm": {
       "fps": 24.0
+    },
+    "idle_watch": {
+      "fps": 18.0,
+      "loop": true
+    },
+    "idle_tablet_in": {
+      "fps": 22.0,
+      "loop": false
+    },
+    "idle_tablet_loop": {
+      "fps": 16.0,
+      "loop": true
+    },
+    "idle_tablet_out": {
+      "fps": 23.0,
+      "loop": false
+    },
+    "idle_look_sky": {
+      "fps": 16.0,
+      "loop": true
+    },
+    "idle_strap_adjust": {
+      "fps": 16.0,
+      "loop": true
+    },
+    "idle_toe_tap": {
+      "fps": 16.0,
+      "loop": true
     },
     "walk": {
       "fps": 24.0,
@@ -35,6 +116,8 @@
       "loop": false
     }
   },
-  "turn_walk_exit_frame": 23,
-  "turn_walk_start_entry": 22.0
+  "turn_walk_exit_frame": 44,
+  "turn_walk_start_entry": 1.0,
+  "walk_start_exit_walk_frame": 0,
+  "walk_stop_R_trigger_frame": 18
 }
