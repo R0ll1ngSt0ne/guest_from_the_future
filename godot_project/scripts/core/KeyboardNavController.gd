@@ -554,14 +554,13 @@ func _step_direct_walk(dt: float, move_v: Vector2, running: bool) -> void:
 	if absf(move_v.x) > 0.15:
 		var want_face := "right" if move_v.x >= 0.0 else "left"
 		main.player_facing = want_face
-		main.player_rig.request_facing(want_face)
+		main.player_rig.request_facing(want_face, true)
 
 	if main.player_rig.is_turning():
 		main.player_rig.set_rig_state("run" if running else "walk", "neutral", "X", 1.0)
-		var tu: float = main.player_rig.get_turn_progress()
-		if tu > 0.52:
-			var ramp := smoothstep(0.52, 1.0, tu) * 0.78
-			_move_clamped_with_slide(dir_scaled * (step * ramp), poly)
+		var tm: float = main.player_rig.get_turn_move_speed_mult()
+		if tm > 0.01:
+			_move_clamped_with_slide(dir_scaled * (step * tm), poly)
 		main._apply_player_depth()
 		return
 

@@ -81,7 +81,7 @@ func setup(fg_occluder_layer: Node2D, audio_dir: AudioDirector = null, actor_par
 		prof_rrrr_npc = ProfRrrrNpc.new()
 		prof_rrrr_npc.name = "ProfRrrrNpc"
 		actor_parent.add_child(prof_rrrr_npc)
-		prof_rrrr_npc.setup(scene_cfg, Vector2(1505.0, 950.0))
+		prof_rrrr_npc.setup(scene_cfg, Vector2(1505.0, 916.0))
 
 
 func _make_spatial_player(parent_node: Node, sfx_rel: String, pitch: float, max_dist: float, pan_str: float) -> AudioStreamPlayer2D:

@@ -2,8 +2,8 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://ds0v7t76fkb5n"
-path.s3tc="res://.godot/imported/atlas_1.png-e1db9ee6ba0236cad2fef7457f5ac86a.s3tc.ctex"
+uid="uid://ccm7lrugbe50m"
+path.s3tc="res://.godot/imported/atlas_0.png-8a6cedde3b59e92ce190f6df429ab5eb.s3tc.ctex"
 metadata={
 "imported_formats": ["s3tc_bptc"],
 "vram_texture": true
@@ -11,8 +11,8 @@ metadata={
 
 [deps]
 
-source_file="res://assets/omni_alisa/idle_tablet_out/atlas_1.png"
-dest_files=["res://.godot/imported/atlas_1.png-e1db9ee6ba0236cad2fef7457f5ac86a.s3tc.ctex"]
+source_file="res://assets/omni_alisa/walk_turn/atlas_0.png"
+dest_files=["res://.godot/imported/atlas_0.png-8a6cedde3b59e92ce190f6df429ab5eb.s3tc.ctex"]
 
 [params]
 

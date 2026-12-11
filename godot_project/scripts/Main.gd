@@ -452,10 +452,19 @@ func _step_click_walk(dt: float) -> void:
 		_apply_player_depth()
 		return
 	if player_rig:
-		if player_rig.request_idle_interrupt(player_jogging):
-			_apply_player_depth(); return
-		player_rig.request_facing(player_facing)
+		if player_rig.request_idle_interrupt(player_jogging): _apply_player_depth(); return
+		player_rig.request_facing(player_facing, true)
 		if player_rig.is_turning():
+			var bspd := player_rig.get_natural_walk_speed()
+			if player_rig.is_turn_waiting_stride():
+				var rw := WalkboxHelper.slide_in_poly(player_pos, fdir * bspd * 0.90 * player_scale * dt, poly)
+				player_pos = rw["pos"]
+				if float(rw["dist"]) > 0.1: player_rig.advance_walk_distance(float(rw["dist"]), player_scale, fdir)
+			else:
+				var tm := player_rig.get_turn_move_speed_mult()
+				if tm > 0.01:
+					var td := dv.normalized() if (not passed_target and dist > 4.0) else Vector2(target_dir_x, 0.0)
+					player_pos = WalkboxHelper.slide_in_poly(player_pos, td * minf(bspd * tm * player_scale * dt, dist), poly)["pos"]
 			_apply_player_depth(); return
 	var move_vec := dv.normalized() if (not passed_target and dist > 4.0) else Vector2(target_dir_x, 0.0)
 	var base_spd := player_rig.get_run_speed() if (player_rig and player_jogging) else (player_rig.get_natural_walk_speed() if player_rig else 220.0)
@@ -652,10 +661,7 @@ func _update_camera(dt: float) -> void:
 func _load_tex(path: String) -> Texture2D:
 	if path == "": return null
 	if _tex_cache.has(path): return _tex_cache[path]
-	var tex := StoryboardBase.load_tex(path)
-	_tex_cache[path] = tex
-	return tex
-
+	var tex := StoryboardBase.load_tex(path); _tex_cache[path] = tex; return tex
 func _select_item(item_id: String) -> void: selected_item = item_id
 func _set_inventory_open(_open: bool, _pin := false) -> void: pass
 func _render_inventory() -> void: pass
@@ -666,24 +672,18 @@ func _toggle_fullscreen() -> void: display_mgr.toggle_fullscreen()
 func _cycle_resolution(step: int) -> void: display_mgr.cycle_resolution(step)
 func _on_display_changed() -> void:
 	if settings_modal: settings_modal.refresh_buttons()
-
 func _autosave_progress() -> void:
-	if save_mgr and not qa_capture_mode and current_scene_id != "":
-		save_mgr.save_slot(self, "autosave")
-
+	if save_mgr and not qa_capture_mode and current_scene_id != "": save_mgr.save_slot(self, "autosave")
 func _load_gameplay_settings() -> void:
 	var cf := ConfigFile.new()
 	if cf.load(SETTINGS_CFG_PATH) == OK:
 		dynamic_cam_enabled = bool(cf.get_value("gameplay", "dynamic_cam", true))
 		dialogue_ui_style = str(cf.get_value("gameplay", "dialogue_ui_style", "thought_cloud"))
-
 func _save_gameplay_settings() -> void:
 	if qa_capture_mode: return
-	var cf := ConfigFile.new()
-	cf.load(SETTINGS_CFG_PATH)
+	var cf := ConfigFile.new(); cf.load(SETTINGS_CFG_PATH)
 	cf.set_value("gameplay", "dynamic_cam", dynamic_cam_enabled)
-	cf.set_value("gameplay", "dialogue_ui_style", dialogue_ui_style)
-	cf.save(SETTINGS_CFG_PATH)
+	cf.set_value("gameplay", "dialogue_ui_style", dialogue_ui_style); cf.save(SETTINGS_CFG_PATH)
 
 
 func _show_toast(msg: String, dur := 2.6) -> void:

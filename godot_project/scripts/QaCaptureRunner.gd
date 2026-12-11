@@ -106,8 +106,8 @@ func _run_demo_record() -> void:
 		_main.player_rig.force_start_idle("idle_tablet")
 	await _wait_seconds(3.6)
 
-	# 2. Click sunlit right flagstones beside Prof. Rrrr MID-TABLET -> Alisa smoothly stows tablet back into backpack, then walks RIGHT!
-	await _glide_cursor_and_click(cur, Vector2(1305.0, 954.0), 0.75)
+	# 2. Click sunlit right flagstones in front of Prof. Rrrr MID-TABLET -> Alisa rolls slim baton shut, slips into pocket, then walks RIGHT!
+	await _glide_cursor_and_click(cur, Vector2(1305.0, 978.0), 0.75)
 	var captured_hero := false
 	var t_walk := 0.0
 	while _main.player_walking and t_walk < 11.0:
@@ -120,15 +120,20 @@ func _run_demo_record() -> void:
 	# 3. Calm pause beside Prof. Rrrr (watching him distracted on his tablet!)
 	await _wait_seconds(2.1)
 
-	# 4. Click sunlit left terrace near conservatory arch -> Alisa turns toward camera & walks smoothly LEFT!
+	# 4. Click sunlit left terrace near conservatory arch -> Alisa performs single-motion `turn_to_walk` (ZERO double-hips!) & walks LEFT!
 	await _glide_cursor_and_click(cur, Vector2(515.0, 956.0), 0.85)
 	var t_ret := 0.0
+	var did_mid_rev := false
 	while _main.player_walking and t_ret < 9.5:
 		await _main.get_tree().process_frame
 		t_ret += minf(float(_main.get_process_delta_time()), 0.05)
+		if not did_mid_rev and _main.player_pos.x <= 790.0:
+			did_mid_rev = true
+			# 4b. Mid-walk click back right -> seamless loose-arms `walk_turn` 180-deg reversal (hands NEVER touch hips!)
+			await _glide_cursor_and_click(cur, Vector2(1010.0, 962.0), 0.55)
 
 	# 5. Gentle resting settle beat before clean ending
-	await _wait_seconds(2.0)
+	await _wait_seconds(1.8)
 	print("DEMO_RECORD_DONE end_x=%.1f" % _main.player_pos.x)
 	_main.get_tree().quit(0)
 
@@ -147,9 +152,9 @@ func _run_sequence() -> void:
 	# 1. Capture crisp standing calm idle still at spawn (x=420, y=946) + Prof. Rrrr by right railing
 	await _capture_png(_out_dir + "/live_01_idle_spawn.png")
 
-	# 1b. Capture Alisa actively using her glass tablet & checking her wrist-comm in native 1080p Vulkan!
+	# 1b. Capture Alisa actively using her inward-facing slim scroll tablet (mid-screen inner tap F02) & wrist-comm!
 	if _main.player_rig:
-		_main.player_rig.force_clip_for_qa("idle_tablet_loop", 18)
+		_main.player_rig.force_clip_for_qa("idle_tablet_loop", 2)
 		await _wait_seconds(0.08)
 		await _capture_png(_out_dir + "/live_06_alisa_tablet_idle.png")
 		_main.player_rig.force_clip_for_qa("idle_watch", 20)
@@ -159,15 +164,14 @@ func _run_sequence() -> void:
 		_main.player_rig.qa_locked_frame = -1
 		await _wait_seconds(0.06)
 
-	# 2. Simulate real mouse click on right terrace (x=1320, y=954 beside Prof. Rrrr, then past leaves!)
-	_main.command_click_walk(Vector2(1790.0, 968.0))
+	# 2. Simulate real mouse click on sunlit open terrace (x=1260, y=978 — generous clearance beside Prof. Rrrr at 1505!)
+	_main.command_click_walk(Vector2(1260.0, 978.0))
 	var seq_idx := 0
 	var captured_mid := false
-	var captured_leaves := false
 	var sim_t := 0.0
 	var sample_acc := 0.0
 	var capture_dt := 1.0 / 16.0
-	while sim_t < 7.5:
+	while sim_t < 6.0:
 		await _main.get_tree().process_frame
 		var dt := minf(float(_main.get_process_delta_time()), 0.05)
 		sim_t += dt
@@ -176,17 +180,17 @@ func _run_sequence() -> void:
 			sample_acc = 0.0
 			await _capture_png("%s/seq_frames/f_%04d.png" % [_out_dir, seq_idx])
 			seq_idx += 1
-		if not captured_mid and _main.player_pos.x >= 802.0:
+		if not captured_mid and _main.player_pos.x >= 820.0:
 			captured_mid = true
 			await _capture_png(_out_dir + "/live_02_walk_open_stone.png")
-		if not captured_leaves and _main.player_pos.x >= 1620.0:
-			captured_leaves = true
-			await _capture_png(_out_dir + "/live_03_walk_behind_leaves.png")
-		if captured_leaves and not _main.player_walking:
+		if not _main.player_walking:
 			break
 
-	# 3. Simulate real click back LEFT (x=720, y=992)
-	_main.command_click_walk(Vector2(720.0, 992.0))
+	# Pause briefly at right-center terrace so we capture the full single-motion idle -> turn_to_walk -> left walk!
+	await _wait_seconds(0.35)
+	var turn_start_idx := seq_idx
+	# 3. Simulate real click back LEFT along clean foreground aisle (x=680, y=996)
+	_main.command_click_walk(Vector2(680.0, 996.0))
 	var ret_t := 0.0
 	var captured_flowers := false
 	var captured_left_open := false
@@ -199,13 +203,13 @@ func _run_sequence() -> void:
 			sample_acc = 0.0
 			await _capture_png("%s/seq_frames/f_%04d.png" % [_out_dir, seq_idx])
 			seq_idx += 1
-		if not captured_flowers and _main.player_pos.x <= 1110.0:
+		if not captured_flowers and _main.player_pos.x <= 1060.0:
 			captured_flowers = true
 			await _capture_png(_out_dir + "/live_04_walk_left_return.png")
-		if not captured_left_open and _main.player_pos.x <= 820.0:
+		if not captured_left_open and _main.player_pos.x <= 800.0:
 			captured_left_open = true
 			await _capture_png(_out_dir + "/live_05_walk_left_open.png")
 
 	var sz := _main.get_viewport().get_texture().get_image().get_size()
-	print("QA_CAPTURE_DONE frames=%d viewport=%dx%d end_x=%.1f" % [seq_idx, sz.x, sz.y, _main.player_pos.x])
+	print("QA_CAPTURE_DONE frames=%d turn_start=%d viewport=%dx%d end_x=%.1f" % [seq_idx, turn_start_idx, sz.x, sz.y, _main.player_pos.x])
 	_main.get_tree().quit(0)

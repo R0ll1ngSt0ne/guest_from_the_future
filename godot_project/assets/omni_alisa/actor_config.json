@@ -103,6 +103,14 @@
       "fps": 34.0,
       "loop": false
     },
+    "turn_to_walk": {
+      "fps": 25.0,
+      "loop": false
+    },
+    "walk_turn": {
+      "fps": 26.0,
+      "loop": false
+    },
     "walk_start": {
       "fps": 30.0,
       "loop": false
@@ -118,6 +126,8 @@
   },
   "turn_walk_exit_frame": 44,
   "turn_walk_start_entry": 1.0,
+  "turn_to_walk_move_start": 0.52,
+  "walk_turn_move_start": 0.38,
   "walk_start_exit_walk_frame": 0,
   "walk_stop_R_trigger_frame": 18
 }

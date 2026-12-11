@@ -65,8 +65,12 @@ var walk_back_scared_frame_idx := 0
 # Seamless stride-synchronized 180-degree pivot turning & dual-phase idle<->walk step transitions
 var turning := false
 var turn_clock := 0.0
+var active_turn_clip := "turn"
+var pending_turn_clip := "turn"
 var turn_walk_exit_frame := -1
 var turn_walk_start_entry := 2.0
+var turn_to_walk_move_start := 0.52
+var walk_turn_move_start := 0.38
 var walk_start_exit_walk_frame := 0
 var walk_stop_R_trigger_frame := -1
 var pending_turn_face := ""
@@ -147,6 +151,8 @@ func init_from_config(config_path: String) -> void:
 	calm_loops_max = int(config.get("calm_loops_max", 3))
 	turn_walk_exit_frame = int(config.get("turn_walk_exit_frame", -1))
 	turn_walk_start_entry = float(config.get("turn_walk_start_entry", 2.0))
+	turn_to_walk_move_start = float(config.get("turn_to_walk_move_start", 0.52))
+	walk_turn_move_start = float(config.get("walk_turn_move_start", 0.38))
 	walk_start_exit_walk_frame = int(config.get("walk_start_exit_walk_frame", 0))
 	walk_stop_R_trigger_frame = int(config.get("walk_stop_R_trigger_frame", -1))
 
@@ -178,7 +184,7 @@ func init_from_config(config_path: String) -> void:
 	clip_defs_cfg = config.get("clips", {})
 	# Instant startup: ONLY preload essential calm idle + locomotion + turn atlases!
 	# All dialogue & expressive idle clips load lazily on demand from a single compact atlas in <8ms!
-	for essential in [calm_idle_clip, "walk", "run", "turn", "walk_start", "walk_stop_L", "walk_stop_R"]:
+	for essential in [calm_idle_clip, "walk", "run", "turn", "turn_to_walk", "walk_turn", "walk_start", "walk_stop_L", "walk_stop_R"]:
 		if clip_defs_cfg.has(essential):
 			_ensure_clip_loaded(essential)
 
@@ -327,7 +333,7 @@ func _build_clip_from_atlas_dict(cname: String, d: Dictionary) -> Array:
 
 
 func _is_core_clip(cname: String) -> bool:
-	if cname == "walk" or cname == "run" or cname == "turn" or cname == "walk_start" or cname == "walk_stop_L" or cname == "walk_stop_R":
+	if cname == "walk" or cname == "run" or cname == "turn" or cname == "turn_to_walk" or cname == "walk_turn" or cname == "walk_start" or cname == "walk_stop_L" or cname == "walk_stop_R":
 		return true
 	if cname == "walk_shout" and (current_state == "walk" or current_state == "walk_shout"):
 		return true
@@ -494,10 +500,28 @@ func is_turning() -> bool:
 func get_turn_progress() -> float:
 	if not turning:
 		return 0.0
-	var turn_arr: Array = _get_clip("turn")
+	var turn_arr: Array = _get_clip(active_turn_clip)
 	if turn_arr.is_empty():
 		return 1.0
 	return clampf(turn_clock / float(turn_arr.size()), 0.0, 1.0)
+
+
+func is_turn_waiting_stride() -> bool:
+	return (not turning) and pending_turn_face != "" and pending_turn_clip == "walk_turn"
+
+
+func get_turn_move_speed_mult() -> float:
+	if not turning or (active_turn_clip != "turn_to_walk" and active_turn_clip != "walk_turn"):
+		return 0.0
+	var u := get_turn_progress()
+	var start_u := walk_turn_move_start if active_turn_clip == "walk_turn" else turn_to_walk_move_start
+	if u < start_u:
+		return 0.0
+	var ramp_end := minf(1.0, start_u + 0.09)
+	if u >= ramp_end:
+		return 1.0
+	var t := clampf((u - start_u) / maxf(0.01, ramp_end - start_u), 0.0, 1.0)
+	return t * t * (3.0 - 2.0 * t)
 
 
 func is_starting_walk() -> bool:
@@ -638,33 +662,54 @@ func set_facing(face: String) -> void:
 		sprite.scale.x = sx if facing_right else -sx
 
 
-func request_facing(face: String) -> void:
-	# Seamless Stride-Synchronized 180-degree Pivot Turn!
-	# Waits 1-3 frames for nearest neutral passing stride frame (without moonwalking!) then plays
-	# the 14-frame boot-locked `turn` pivot smoothly in-place at 28fps!
+func request_facing(face: String, for_walk: bool = false) -> void:
+	# Seamless direct 180-deg turning:
+	#   - Idle -> Walk: dedicated `turn_to_walk` (drops hands ONCE, pivots toward camera, steps straight into walk[0]!)
+	#   - Walk -> Walk: dedicated `walk_turn` (waits cleanly for walk[0] passing pose, reverses with loose arms -> walk[0]!)
+	#   - Idle -> Idle: classic `turn` (hands settle back onto hips because actor stays idle)
 	var want_right := (face != "left")
 	if want_right == facing_right:
 		if not turning:
 			pending_turn_face = ""
 		return
-	var turn_arr: Array = _get_clip("turn")
+	if turning:
+		return
+	var walking_now := (current_state == "walk" or current_state == "run" or current_state == "tiptoe")
+	var loose_arms := (walking_now and not starting_walk) or (stopping_walk and walk_stop_clock < 14.0)
+	var target_clip := "turn"
+	if loose_arms and _has_clip("walk_turn"):
+		target_clip = "walk_turn"
+	elif (for_walk or walking_now) and _has_clip("turn_to_walk"):
+		target_clip = "turn_to_walk"
+	var turn_arr: Array = _get_clip(target_clip)
+	if turn_arr.is_empty():
+		turn_arr = _get_clip("turn")
+		target_clip = "turn"
 	if turn_arr.is_empty():
 		set_facing(face)
 		return
-	if turning:
-		return
-	if current_state == "walk" or current_state == "run" or current_state == "tiptoe":
-		pending_turn_face = face
-		pending_turn_wait = 0.0
+	if target_clip == "walk_turn" and current_state == "walk" and not stopping_walk:
+		var w_n := maxi(1, _get_clip("walk").size())
+		if walk_frame_idx >= w_n - 2:
+			_begin_turn(face, "walk_turn")
+		else:
+			pending_turn_face = face
+			pending_turn_clip = "walk_turn"
+			pending_turn_wait = 0.0
 	else:
-		_begin_turn(face)
+		_begin_turn(face, target_clip)
 
 
-func _begin_turn(target_face: String) -> void:
+func _begin_turn(target_face: String, clip_name: String = "turn") -> void:
 	stopping_walk = false
+	starting_walk = false
+	active_turn_clip = clip_name if _has_clip(clip_name) else "turn"
+	_ensure_clip_loaded(active_turn_clip)
 	turning = true
 	turn_clock = 0.0
 	pending_turn_face = target_face
+	pending_turn_clip = active_turn_clip
+	walk_subpixel_offset = Vector2.ZERO
 
 
 func _is_neutral_stride_frame() -> bool:
@@ -869,7 +914,7 @@ func set_rig_state(target_state: String, p_emotion: String, p_viseme: String, p_
 				walk_frame_idx = 0
 				walk_shout_dist_accum = 0.0
 				walk_shout_frame_idx = 0
-				if prev == "idle" and target_state == "walk" and _has_clip("walk_start"):
+				if prev == "idle" and target_state == "walk" and _has_clip("walk_start") and not turning:
 					_ensure_clip_loaded("walk_start")
 					starting_walk = true
 					walk_start_clock = 0.0
@@ -931,7 +976,7 @@ func _emit_crossed_footsteps(prev_idx: int, cur_idx: int, n_frames: int) -> void
 
 
 func advance_walk_distance(delta_world_px: float, actor_scale: float, move_dir: Vector2 = Vector2.ZERO) -> void:
-	if turning or pending_turn_face != "" or starting_walk:
+	if turning or starting_walk:
 		walk_subpixel_offset = Vector2.ZERO
 		return
 	_walk_move_dir = _resolve_move_dir(move_dir)
@@ -1052,37 +1097,64 @@ func update_facial_and_blink(dt: float, allow_idle_variety := true) -> void:
 			sprite.texture = qarr[clampi(qa_locked_frame, 0, qarr.size() - 1)]
 		return
 
-	# Start our clean 10-frame zero-shuffle pivot immediately (no 60fps leg-snapping pre-loop!)
+	# Wait cleanly for exact walk[0] passing pose before entering `walk_turn` (0.00px mid-walk reversal!)
 	if not turning and pending_turn_face != "":
-		_begin_turn(pending_turn_face)
+		if pending_turn_clip == "walk_turn" and current_state == "walk":
+			pending_turn_wait += dt
+			var w_n := maxi(1, _get_clip("walk").size())
+			if walk_frame_idx >= w_n - 2 or pending_turn_wait >= 0.85:
+				_begin_turn(pending_turn_face, "walk_turn")
+		else:
+			_begin_turn(pending_turn_face, pending_turn_clip)
 
-	# Active 180-degree front-pass pivot turn animation (full trimmed 17-frame clip at 28-30fps!):
+	# Active 180-degree front-pass pivot turn animation (`turn_to_walk`, `walk_turn`, or idle-only `turn`)!
 	if turning:
-		var turn_arr: Array = _get_clip("turn")
+		var turn_arr: Array = _get_clip(active_turn_clip)
 		if not turn_arr.is_empty():
 			sprite.position = Vector2.ZERO
 			sprite.offset = Vector2(0.0, feet_offset_y)
 			# Keep current facing_right during the R->L turn clip (clip itself rotates from current facing -> opposite!)
 			sprite.scale = Vector2(display_scale if facing_right else -display_scale, display_scale)
 			var t_len := turn_arr.size()
+			var is_direct_walk_turn := (active_turn_clip == "turn_to_walk" or active_turn_clip == "walk_turn")
 			var is_walk_turn := (current_state == "walk" or current_state == "run" or current_state == "tiptoe")
-			if is_walk_turn and turn_walk_exit_frame > 0 and turn_walk_exit_frame < t_len:
+			if not is_direct_walk_turn and is_walk_turn and turn_walk_exit_frame > 0 and turn_walk_exit_frame < t_len:
 				t_len = turn_walk_exit_frame
-			var t_fps := 48.0 if is_walk_turn else 40.0
+			var default_tfps := 24.0 if is_direct_walk_turn else (48.0 if is_walk_turn else 40.0)
+			var t_fps := _clip_fps(active_turn_clip, default_tfps) if is_direct_walk_turn else default_tfps
+			# Match stride tempo seamlessly: crisp pivot speed -> 1:1 walk-cadence (~15.5 fps on 2x-stepped 48f clip) during step-out!
+			if is_direct_walk_turn:
+				var start_u := walk_turn_move_start if active_turn_clip == "walk_turn" else turn_to_walk_move_start
+				if (turn_clock / float(maxi(1, t_len))) >= start_u:
+					t_fps = 15.5
+			var prev_tidx := int(turn_clock)
 			turn_clock += dt * t_fps
 			var tidx := int(turn_clock)
+			if active_turn_clip == "turn_to_walk" and ((prev_tidx < 31 and tidx >= 31) or (prev_tidx < 43 and tidx >= 43)):
+				footstep_hit.emit(global_position)
+			elif active_turn_clip == "walk_turn" and ((prev_tidx < 26 and tidx >= 26) or (prev_tidx < 40 and tidx >= 40)):
+				footstep_hit.emit(global_position)
 			if tidx >= t_len:
 				turning = false
 				facing_right = (pending_turn_face != "left")
 				pending_turn_face = ""
-				if current_state == "walk" and _has_clip("walk_start"):
-					# Dynamic loose-arms turn-to-walk handoff: skip hands-back-on-hips settle and stride straight out!
+				if is_direct_walk_turn:
+					# Direct single-motion handoff into exact walk[0] (or walk[1] on walk_turn for zero duplicate-frame pause!)
+					starting_walk = false
+					var exit_f := 1 if (active_turn_clip == "walk_turn" and walk_cum_u.size() > 1) else 0
+					walk_frame_idx = exit_f
+					walk_dist_accum = (walk_cum_u[exit_f] * walk_stride_px) if exit_f > 0 else 0.0
+					run_dist_accum = 0.0
+					run_frame_idx = 0
+					tiptoe_dist_accum = 0.0
+					tiptoe_frame_idx = 0
+				elif current_state == "walk" and _has_clip("walk_start"):
 					_ensure_clip_loaded("walk_start")
 					starting_walk = true
 					walk_start_clock = turn_walk_start_entry
 					walk_dist_accum = 0.0
 					walk_frame_idx = 0
-				elif current_state == "walk" or current_state == "run" or current_state == "tiptoe":
+				elif is_walk_turn:
 					walk_dist_accum = walk_stride_px * 0.14
 					walk_frame_idx = _lookup_cum_u(0.14, walk_cum_u, maxi(1, _get_clip("walk").size()))
 					run_dist_accum = run_stride_px * 0.14

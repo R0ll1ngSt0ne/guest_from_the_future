@@ -10,11 +10,11 @@ const CONFIG_PATH := "res://assets/omni_prof_rrrr/actor_config.json"
 
 var rig: OmniActor = null
 var shadow: ProjectedShadow2D = null
-var anchor_pos: Vector2 = Vector2(1505.0, 950.0)
+var anchor_pos: Vector2 = Vector2(1505.0, 916.0)
 var npc_scale: float = 1.0
 
 
-func setup(scene_cfg: Dictionary, pos: Vector2 = Vector2(1505.0, 950.0)) -> void:
+func setup(scene_cfg: Dictionary, pos: Vector2 = Vector2(1505.0, 916.0)) -> void:
 	anchor_pos = pos
 	position = anchor_pos
 	if not FileAccess.file_exists(CONFIG_PATH):
@@ -32,11 +32,11 @@ func setup(scene_cfg: Dictionary, pos: Vector2 = Vector2(1505.0, 950.0)) -> void
 	# Compensate for Prof. Rrrr's smaller canonical scale (~0.55x) so shadow penumbra matches balustrade softness!
 	if shadow.silhouette_sprite and shadow.silhouette_sprite.material is ShaderMaterial:
 		var smat := (shadow.silhouette_sprite.material as ShaderMaterial).duplicate() as ShaderMaterial
-		smat.set_shader_parameter("soft_blur_px", 5.5)
-		smat.set_shader_parameter("shadow_strength", 0.88)
+		smat.set_shader_parameter("soft_blur_px", 4.5)
+		smat.set_shader_parameter("shadow_strength", 0.94)
 		shadow.silhouette_sprite.material = smat
 	if shadow.sole_contact_sprite:
-		shadow.sole_contact_sprite.modulate.a = 0.88
+		shadow.sole_contact_sprite.modulate.a = 0.92
 
 	npc_scale = WalkboxHelper.compute_actor_depth_scale("prof_rrrr", anchor_pos.y, scene_cfg, BASE_STANDING_PX)
 	rig.scale = Vector2(npc_scale, npc_scale)

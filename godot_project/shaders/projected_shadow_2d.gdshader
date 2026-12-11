@@ -5,10 +5,10 @@ render_mode blend_mul;
 // Color-matched directly to the measured sunlit stone [241,208,177] -> balustrade shadow [164,139,128] ratio:
 // vec3(0.680, 0.669, 0.721) cool sky-lit lavender-slate wash with soft 9-tap penumbra & subtle paper granulation.
 
-uniform vec3 shadow_root_tint : source_color = vec3(0.64, 0.63, 0.70);
-uniform vec3 shadow_mul_tint : source_color = vec3(0.70, 0.69, 0.75);
-uniform float shadow_strength : hint_range(0.0, 1.0) = 0.86;
-uniform float soft_blur_px : hint_range(0.0, 8.0) = 4.5;
+uniform vec3 shadow_root_tint : source_color = vec3(0.54, 0.52, 0.62);
+uniform vec3 shadow_mul_tint : source_color = vec3(0.61, 0.59, 0.68);
+uniform float shadow_strength : hint_range(0.0, 1.0) = 0.93;
+uniform float soft_blur_px : hint_range(0.0, 8.0) = 4.2;
 
 varying float v_local_y;
 varying vec2 v_world_pos;

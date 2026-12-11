@@ -150,6 +150,10 @@ static func build_scene_configs() -> Dictionary:
 			"spawn_facing": {"default": "right", "scene_02_pegasus": "left"},
 			"walk_poly": PackedVector2Array([
 				Vector2(275.0, 882.0),
+				Vector2(1415.0, 882.0),
+				Vector2(1415.0, 962.0),
+				Vector2(1595.0, 962.0),
+				Vector2(1595.0, 882.0),
 				Vector2(1745.0, 882.0),
 				Vector2(1745.0, 1008.0),
 				Vector2(255.0, 1008.0),
