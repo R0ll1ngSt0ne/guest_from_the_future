@@ -430,9 +430,9 @@ func _step_click_walk(dt: float) -> void:
 	var fdir := Vector2(1.0 if (player_rig.facing_right if player_rig else player_facing != "left") else -1.0, 0.0)
 	if not player_walking:
 		if player_rig and player_rig.is_stopping_walk():
-			var s_spd := player_rig.get_natural_walk_speed() * player_rig.get_walk_stop_speed_mult()
-			if s_spd > 0.5:
-				player_pos = WalkboxHelper.slide_in_poly(player_pos, fdir * s_spd * player_scale * dt, poly)["pos"]
+			var d_stop := player_rig.step_active_transition(dt, fdir)
+			if d_stop > 0.001:
+				player_pos = WalkboxHelper.slide_in_poly(player_pos, fdir * d_stop * player_scale, poly)["pos"]
 				_apply_player_depth()
 		return
 	var dv := walk_target - player_pos
@@ -455,21 +455,25 @@ func _step_click_walk(dt: float) -> void:
 		if player_rig.request_idle_interrupt(player_jogging): _apply_player_depth(); return
 		player_rig.request_facing(player_facing, true)
 		if player_rig.is_turning():
-			var bspd := player_rig.get_natural_walk_speed()
 			if player_rig.is_turn_waiting_stride():
-				var rw := WalkboxHelper.slide_in_poly(player_pos, fdir * bspd * 0.90 * player_scale * dt, poly)
+				var rw := WalkboxHelper.slide_in_poly(player_pos, fdir * player_rig.get_natural_walk_speed() * player_scale * dt, poly)
 				player_pos = rw["pos"]
 				if float(rw["dist"]) > 0.1: player_rig.advance_walk_distance(float(rw["dist"]), player_scale, fdir)
 			else:
-				var tm := player_rig.get_turn_move_speed_mult()
-				if tm > 0.01:
-					var td := dv.normalized() if (not passed_target and dist > 4.0) else Vector2(target_dir_x, 0.0)
-					player_pos = WalkboxHelper.slide_in_poly(player_pos, td * minf(bspd * tm * player_scale * dt, dist), poly)["pos"]
+				var td := dv.normalized() if (not passed_target and dist > 4.0) else Vector2(target_dir_x, 0.0)
+				var d_trn := player_rig.step_active_transition(dt, td)
+				if d_trn > 0.001:
+					player_pos = WalkboxHelper.slide_in_poly(player_pos, td * d_trn * player_scale, poly)["pos"]
 			_apply_player_depth(); return
 	var move_vec := dv.normalized() if (not passed_target and dist > 4.0) else Vector2(target_dir_x, 0.0)
-	var base_spd := player_rig.get_run_speed() if (player_rig and player_jogging) else (player_rig.get_natural_walk_speed() if player_rig else 220.0)
 	if player_rig and not player_jogging:
-		base_spd *= player_rig.get_walk_start_speed_mult()
+		if player_rig.current_state == "idle" and not player_rig.is_starting_walk():
+			player_rig.set_rig_state("walk", active_emotion, "X", 1.0)
+		if player_rig.is_starting_walk():
+			var d_ws := player_rig.step_active_transition(dt, move_vec)
+			if d_ws > 0.001: player_pos = WalkboxHelper.slide_in_poly(player_pos, move_vec * d_ws * player_scale, poly)["pos"]
+			_apply_player_depth(); return
+	var base_spd := player_rig.get_run_speed() if (player_rig and player_jogging) else (player_rig.get_natural_walk_speed() if player_rig else 220.0)
 	var step := (base_spd * player_scale * dt) if dual_stop else minf(base_spd * player_scale * dt, dist)
 	var prev_pos := player_pos
 	var res := WalkboxHelper.slide_in_poly(player_pos, move_vec * step, poly)
@@ -629,18 +633,11 @@ func _world_to_screen(wpos: Vector2) -> Vector2:
 
 
 func _set_cam_focus(world_center: Vector2, zoom_val := 1.15) -> void:
-	_cam_focus_active = true
-	_cam_target_pos = world_center
-	_cam_target_zoom = zoom_val
-
+	_cam_focus_active = true; _cam_target_pos = world_center; _cam_target_zoom = zoom_val
 func _clear_cam_focus() -> void:
-	_cam_focus_active = false
-	_cam_target_pos = Vector2(960.0, 540.0)
-	_cam_target_zoom = 1.0
-
+	_cam_focus_active = false; _cam_target_pos = Vector2(960.0, 540.0); _cam_target_zoom = 1.0
 func _shake_cam(amp: float, dur: float) -> void:
-	_cam_shake_amp = amp
-	_cam_shake_t = dur
+	_cam_shake_amp = amp; _cam_shake_t = dur
 
 func _update_camera(dt: float) -> void:
 	var target_z := _cam_target_zoom if (_cam_focus_active and dynamic_cam_enabled) else 1.0

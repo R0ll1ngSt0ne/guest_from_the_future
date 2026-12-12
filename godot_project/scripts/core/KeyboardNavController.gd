@@ -556,11 +556,11 @@ func _step_direct_walk(dt: float, move_v: Vector2, running: bool) -> void:
 		main.player_facing = want_face
 		main.player_rig.request_facing(want_face, true)
 
-	if main.player_rig.is_turning():
+	if main.player_rig.is_turning() or (not running and main.player_rig.is_starting_walk()):
 		main.player_rig.set_rig_state("run" if running else "walk", "neutral", "X", 1.0)
-		var tm: float = main.player_rig.get_turn_move_speed_mult()
-		if tm > 0.01:
-			_move_clamped_with_slide(dir_scaled * (step * tm), poly)
+		var d_tr: float = main.player_rig.step_active_transition(dt, dir_scaled.normalized())
+		if d_tr > 0.001:
+			_move_clamped_with_slide(dir_scaled.normalized() * (d_tr * gsc), poly)
 		main._apply_player_depth()
 		return
 

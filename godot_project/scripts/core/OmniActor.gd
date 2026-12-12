@@ -62,6 +62,11 @@ var walk_back_scared_cum_u: Array[float] = []
 var walk_back_scared_dist_accum := 0.0
 var walk_back_scared_frame_idx := 0
 
+# Exact FFT-calibrated per-frame cumulative world displacement (at actor_scale=1.0) for ALL non-looping transitions!
+var transition_cum_px: Dictionary = {}  # clip_name -> Array[float]
+var transition_subpixel_offset := Vector2.ZERO
+var _transition_stepped_frame := false
+
 # Seamless stride-synchronized 180-degree pivot turning & dual-phase idle<->walk step transitions
 var turning := false
 var turn_clock := 0.0
@@ -181,6 +186,8 @@ func init_from_config(config_path: String) -> void:
 	_load_locomotion_json(base_dir + "run/run_root_motion.json", "run")
 	_load_locomotion_json(base_dir + "tiptoe/tiptoe_root_motion.json", "tiptoe")
 	_load_locomotion_json(base_dir + "walk_back_scared/walk_back_scared_root_motion.json", "walk_back_scared")
+	for tclip in ["walk_start", "turn_to_walk", "walk_turn", "walk_stop_L", "walk_stop_R"]:
+		_load_transition_root_motion(tclip)
 	clip_defs_cfg = config.get("clips", {})
 	# Instant startup: ONLY preload essential calm idle + locomotion + turn atlases!
 	# All dialogue & expressive idle clips load lazily on demand from a single compact atlas in <8ms!
@@ -412,6 +419,182 @@ func _load_locomotion_json(jpath: String, mode_str: String) -> void:
 			walk_footstep_frames.append(int(fv))
 
 
+func _load_transition_root_motion(cname: String) -> void:
+	var jpath := base_dir + cname + "/" + cname + "_root_motion.json"
+	if not FileAccess.file_exists(jpath):
+		return
+	var f := FileAccess.open(jpath, FileAccess.READ)
+	if not f:
+		return
+	var parsed: Variant = JSON.parse_string(f.get_as_text())
+	f.close()
+	if typeof(parsed) != TYPE_DICTIONARY:
+		return
+	var arr: Array[float] = []
+	for v in (parsed as Dictionary).get("cum_px", []):
+		arr.append(float(v))
+	if not arr.is_empty():
+		transition_cum_px[cname] = arr
+
+
+func _sample_transition_cum_px(cname: String, clk: float) -> float:
+	var arr: Array = transition_cum_px.get(cname, [])
+	if arr.is_empty():
+		return 0.0
+	var max_i := arr.size() - 1
+	var c := clampf(clk, 0.0, float(max_i))
+	var i0 := int(floor(c))
+	var i1 := mini(i0 + 1, max_i)
+	return lerpf(float(arr[i0]), float(arr[i1]), c - float(i0))
+
+
+func _transition_frame_cum_px(cname: String, idx: int) -> float:
+	var arr: Array = transition_cum_px.get(cname, [])
+	if arr.is_empty():
+		return 0.0
+	return float(arr[clampi(idx, 0, arr.size() - 1)])
+
+
+func _transition_total_px(cname: String, fallback: float) -> float:
+	var arr: Array = transition_cum_px.get(cname, [])
+	return float(arr[arr.size() - 1]) if not arr.is_empty() else fallback
+
+
+func _calc_transition_fps(cname: String, clk: float, fallback_fps: float) -> float:
+	var arr: Array = transition_cum_px.get(cname, [])
+	if arr.size() < 2:
+		return fallback_fps
+	var i0 := clampi(int(floor(clk)), 0, arr.size() - 2)
+	var step_px := float(arr[i0 + 1]) - float(arr[i0])
+	if cname == "turn_to_walk" or cname == "walk_turn":
+		if step_px < 1.5:
+			return _clip_fps(cname, fallback_fps)
+		# Exact 1:1 ground-velocity match into `walk` so step-out never accelerates/decelerates or skates!
+		return clampf(get_natural_walk_speed() / step_px, 11.0, 28.0)
+	if cname == "walk_start" and step_px >= 5.0:
+		return clampf(get_natural_walk_speed() / step_px, 18.0, 30.0)
+	return _clip_fps(cname, fallback_fps)
+
+
+func step_active_transition(dt: float, move_dir: Vector2) -> float:
+	# Atomic exact-root-motion + 0.00px 60/144Hz sub-pixel residual step for turn_to_walk, walk_turn,
+	# walk_start, walk_stop_L, and walk_stop_R! Returns exact normalized world displacement (scale=1.0).
+	var mdir := move_dir.normalized() if move_dir.length_squared() > 0.0001 else Vector2(1.0 if facing_right else -1.0, 0.0)
+	_transition_stepped_frame = true
+
+	if turning:
+		var turn_arr: Array = _get_clip(active_turn_clip)
+		if turn_arr.is_empty():
+			set_facing(pending_turn_face)
+			transition_subpixel_offset = Vector2.ZERO
+			return 0.0
+		var t_len := turn_arr.size()
+		var is_direct := (active_turn_clip == "turn_to_walk" or active_turn_clip == "walk_turn")
+		var is_walk_turn := (current_state == "walk" or current_state == "run" or current_state == "tiptoe")
+		if not is_direct and is_walk_turn and turn_walk_exit_frame > 0 and turn_walk_exit_frame < t_len:
+			t_len = turn_walk_exit_frame
+		var prev_disp := _sample_transition_cum_px(active_turn_clip, turn_clock)
+		var fallback_fps := 25.0 if is_direct else (48.0 if is_walk_turn else 40.0)
+		var t_fps := _calc_transition_fps(active_turn_clip, turn_clock, fallback_fps)
+		var prev_tidx := int(turn_clock)
+		turn_clock += dt * t_fps
+		var tidx := int(turn_clock)
+		if active_turn_clip == "turn_to_walk" and ((prev_tidx < 31 and tidx >= 31) or (prev_tidx < 43 and tidx >= 43)):
+			footstep_hit.emit(global_position)
+		elif active_turn_clip == "walk_turn" and ((prev_tidx < 26 and tidx >= 26) or (prev_tidx < 40 and tidx >= 40)):
+			footstep_hit.emit(global_position)
+		if tidx >= t_len:
+			var end_disp := _sample_transition_cum_px(active_turn_clip, float(t_len - 1))
+			turning = false
+			facing_right = (pending_turn_face != "left")
+			pending_turn_face = ""
+			transition_subpixel_offset = Vector2.ZERO
+			if is_direct:
+				starting_walk = false
+				var exit_f := 1 if (active_turn_clip == "walk_turn" and walk_cum_u.size() > 1) else 0
+				walk_frame_idx = exit_f
+				walk_dist_accum = (walk_cum_u[exit_f] * walk_stride_px) if exit_f > 0 else 0.0
+				run_dist_accum = 0.0
+				run_frame_idx = 0
+				tiptoe_dist_accum = 0.0
+				tiptoe_frame_idx = 0
+			elif current_state == "walk" and _has_clip("walk_start"):
+				_ensure_clip_loaded("walk_start")
+				starting_walk = true
+				walk_start_clock = turn_walk_start_entry
+				walk_dist_accum = 0.0
+				walk_frame_idx = 0
+			else:
+				walk_dist_accum = 0.0
+				walk_frame_idx = 0
+				run_dist_accum = 0.0
+				run_frame_idx = 0
+				tiptoe_dist_accum = 0.0
+				tiptoe_frame_idx = 0
+			return maxf(0.0, end_disp - prev_disp)
+		var cur_disp := _sample_transition_cum_px(active_turn_clip, turn_clock)
+		var f_disp := _transition_frame_cum_px(active_turn_clip, tidx)
+		transition_subpixel_offset = -mdir * (cur_disp - f_disp)
+		return maxf(0.0, cur_disp - prev_disp)
+
+	if starting_walk and current_state == "walk":
+		var ws_arr: Array = _get_clip("walk_start")
+		if ws_arr.is_empty():
+			starting_walk = false
+			transition_subpixel_offset = Vector2.ZERO
+			return 0.0
+		var prev_disp := _sample_transition_cum_px("walk_start", walk_start_clock)
+		var prev_ws := int(walk_start_clock)
+		var ws_fps := _calc_transition_fps("walk_start", walk_start_clock, WALK_START_FPS)
+		walk_start_clock += dt * ws_fps
+		var ws_idx := int(walk_start_clock)
+		if (prev_ws < 14 and ws_idx >= 14) or (prev_ws < 34 and ws_idx >= 34):
+			footstep_hit.emit(global_position)
+		if ws_idx >= ws_arr.size():
+			var end_disp := _sample_transition_cum_px("walk_start", float(ws_arr.size() - 1))
+			starting_walk = false
+			walk_start_clock = 0.0
+			transition_subpixel_offset = Vector2.ZERO
+			var w_sz := maxi(1, _get_clip("walk").size())
+			var exit_f := clampi(walk_start_exit_walk_frame, 0, w_sz - 1)
+			walk_frame_idx = exit_f
+			walk_dist_accum = (walk_cum_u[exit_f] * walk_stride_px) if (exit_f > 0 and exit_f < walk_cum_u.size()) else 0.0
+			return maxf(0.0, end_disp - prev_disp)
+		var cur_disp := _sample_transition_cum_px("walk_start", walk_start_clock)
+		var f_disp := _transition_frame_cum_px("walk_start", ws_idx)
+		transition_subpixel_offset = -mdir * (cur_disp - f_disp)
+		return maxf(0.0, cur_disp - prev_disp)
+
+	if stopping_walk and current_state == "idle":
+		var wp_arr: Array = _get_clip(walk_stop_clip)
+		if wp_arr.is_empty():
+			stopping_walk = false
+			transition_subpixel_offset = Vector2.ZERO
+			return 0.0
+		var prev_disp := _sample_transition_cum_px(walk_stop_clip, walk_stop_clock)
+		var prev_wp := int(walk_stop_clock)
+		var w_fps := _clip_fps(walk_stop_clip, 35.0 if walk_stop_clip == "walk_stop_R" else WALK_STOP_FPS)
+		walk_stop_clock += dt * w_fps
+		var wp_idx := int(walk_stop_clock)
+		var step_f := 10 if walk_stop_clip == "walk_stop_R" else 8
+		if prev_wp < step_f and wp_idx >= step_f:
+			footstep_hit.emit(global_position)
+		if wp_idx >= wp_arr.size():
+			var end_disp := _sample_transition_cum_px(walk_stop_clip, float(wp_arr.size() - 1))
+			stopping_walk = false
+			walk_stop_clock = 0.0
+			clock = 0.0
+			transition_subpixel_offset = Vector2.ZERO
+			return maxf(0.0, end_disp - prev_disp)
+		var cur_disp := _sample_transition_cum_px(walk_stop_clip, walk_stop_clock)
+		var f_disp := _transition_frame_cum_px(walk_stop_clip, wp_idx)
+		transition_subpixel_offset = -mdir * (cur_disp - f_disp)
+		return maxf(0.0, cur_disp - prev_disp)
+
+	transition_subpixel_offset = Vector2.ZERO
+	return 0.0
+
+
 func _has_clip(cname: String) -> bool:
 	return clip_defs_cfg.has(cname) or clips.has(cname)
 
@@ -615,8 +798,8 @@ func try_begin_walk_stop(rem_dist_world: float, actor_scale: float, dt: float = 
 		_stop_wait_elapsed += dt
 	else:
 		_stop_wait_elapsed = 0.0
-	var max_L_dist := 148.0 * actor_scale
-	var max_R_dist := 112.0 * actor_scale
+	var max_L_dist := maxf(102.0, _transition_total_px("walk_stop_L", 92.0) * 1.15) * actor_scale
+	var max_R_dist := maxf(46.0, _transition_total_px("walk_stop_R", 12.0) + 38.0) * actor_scale
 	if at_L and (rem_dist_world <= max_L_dist or _stop_wait_elapsed > 0.0):
 		_ensure_clip_loaded("walk_stop_L")
 		walk_stop_clip = "walk_stop_L"
@@ -624,8 +807,8 @@ func try_begin_walk_stop(rem_dist_world: float, actor_scale: float, dt: float = 
 		walk_stop_clock = 0.0
 		_stop_wait_elapsed = 0.0
 		walk_subpixel_offset = Vector2.ZERO
-		# Scale stop glide smoothly to remaining distance (0.55..1.05x) so she lands naturally near click target!
-		walk_stop_speed_scale = clampf(rem_dist_world / maxf(1.0, 92.0 * actor_scale), 0.55, 1.05)
+		transition_subpixel_offset = Vector2.ZERO
+		walk_stop_speed_scale = 1.0
 		return true
 	if at_R and (rem_dist_world <= max_R_dist or _stop_wait_elapsed > 0.0):
 		_ensure_clip_loaded("walk_stop_R")
@@ -634,7 +817,8 @@ func try_begin_walk_stop(rem_dist_world: float, actor_scale: float, dt: float = 
 		walk_stop_clock = 0.0
 		_stop_wait_elapsed = 0.0
 		walk_subpixel_offset = Vector2.ZERO
-		walk_stop_speed_scale = clampf(rem_dist_world / maxf(1.0, 56.0 * actor_scale), 0.50, 1.05)
+		transition_subpixel_offset = Vector2.ZERO
+		walk_stop_speed_scale = 1.0
 		return true
 	# Safety wall fallback only if pinned at walkbox edge for >0.55s without advancing frames
 	if _stop_wait_elapsed > 0.55:
@@ -1097,7 +1281,10 @@ func update_facial_and_blink(dt: float, allow_idle_variety := true) -> void:
 			sprite.texture = qarr[clampi(qa_locked_frame, 0, qarr.size() - 1)]
 		return
 
-	# Wait cleanly for exact walk[0] passing pose before entering `walk_turn` (0.00px mid-walk reversal!)
+	var stepped_already := _transition_stepped_frame
+	_transition_stepped_frame = false
+
+	# Wait cleanly for exact walk[35] -> walk_turn[0] passing pose before entering `walk_turn`!
 	if not turning and pending_turn_face != "":
 		if pending_turn_clip == "walk_turn" and current_state == "walk":
 			pending_turn_wait += dt
@@ -1107,125 +1294,47 @@ func update_facial_and_blink(dt: float, allow_idle_variety := true) -> void:
 		else:
 			_begin_turn(pending_turn_face, pending_turn_clip)
 
-	# Active 180-degree front-pass pivot turn animation (`turn_to_walk`, `walk_turn`, or idle-only `turn`)!
+	# Active 180-degree front-pass pivot turn (`turn_to_walk`, `walk_turn`, or idle-only `turn`) with exact sub-pixel residual!
 	if turning:
-		var turn_arr: Array = _get_clip(active_turn_clip)
-		if not turn_arr.is_empty():
-			sprite.position = Vector2.ZERO
-			sprite.offset = Vector2(0.0, feet_offset_y)
-			# Keep current facing_right during the R->L turn clip (clip itself rotates from current facing -> opposite!)
-			sprite.scale = Vector2(display_scale if facing_right else -display_scale, display_scale)
-			var t_len := turn_arr.size()
-			var is_direct_walk_turn := (active_turn_clip == "turn_to_walk" or active_turn_clip == "walk_turn")
-			var is_walk_turn := (current_state == "walk" or current_state == "run" or current_state == "tiptoe")
-			if not is_direct_walk_turn and is_walk_turn and turn_walk_exit_frame > 0 and turn_walk_exit_frame < t_len:
-				t_len = turn_walk_exit_frame
-			var default_tfps := 24.0 if is_direct_walk_turn else (48.0 if is_walk_turn else 40.0)
-			var t_fps := _clip_fps(active_turn_clip, default_tfps) if is_direct_walk_turn else default_tfps
-			# Match stride tempo seamlessly: crisp pivot speed -> 1:1 walk-cadence (~15.5 fps on 2x-stepped 48f clip) during step-out!
-			if is_direct_walk_turn:
-				var start_u := walk_turn_move_start if active_turn_clip == "walk_turn" else turn_to_walk_move_start
-				if (turn_clock / float(maxi(1, t_len))) >= start_u:
-					t_fps = 15.5
-			var prev_tidx := int(turn_clock)
-			turn_clock += dt * t_fps
-			var tidx := int(turn_clock)
-			if active_turn_clip == "turn_to_walk" and ((prev_tidx < 31 and tidx >= 31) or (prev_tidx < 43 and tidx >= 43)):
-				footstep_hit.emit(global_position)
-			elif active_turn_clip == "walk_turn" and ((prev_tidx < 26 and tidx >= 26) or (prev_tidx < 40 and tidx >= 40)):
-				footstep_hit.emit(global_position)
-			if tidx >= t_len:
-				turning = false
-				facing_right = (pending_turn_face != "left")
-				pending_turn_face = ""
-				if is_direct_walk_turn:
-					# Direct single-motion handoff into exact walk[0] (or walk[1] on walk_turn for zero duplicate-frame pause!)
-					starting_walk = false
-					var exit_f := 1 if (active_turn_clip == "walk_turn" and walk_cum_u.size() > 1) else 0
-					walk_frame_idx = exit_f
-					walk_dist_accum = (walk_cum_u[exit_f] * walk_stride_px) if exit_f > 0 else 0.0
-					run_dist_accum = 0.0
-					run_frame_idx = 0
-					tiptoe_dist_accum = 0.0
-					tiptoe_frame_idx = 0
-				elif current_state == "walk" and _has_clip("walk_start"):
-					_ensure_clip_loaded("walk_start")
-					starting_walk = true
-					walk_start_clock = turn_walk_start_entry
-					walk_dist_accum = 0.0
-					walk_frame_idx = 0
-				elif is_walk_turn:
-					walk_dist_accum = walk_stride_px * 0.14
-					walk_frame_idx = _lookup_cum_u(0.14, walk_cum_u, maxi(1, _get_clip("walk").size()))
-					run_dist_accum = run_stride_px * 0.14
-					run_frame_idx = _lookup_cum_u(0.14, run_cum_u, maxi(1, _get_clip("run").size()))
-					tiptoe_dist_accum = tiptoe_stride_px * 0.14
-					tiptoe_frame_idx = _lookup_cum_u(0.14, tiptoe_cum_u, maxi(1, _get_clip("tiptoe").size()))
-				else:
-					walk_dist_accum = 0.0
-					walk_frame_idx = 0
-					run_dist_accum = 0.0
-					run_frame_idx = 0
-					tiptoe_dist_accum = 0.0
-					tiptoe_frame_idx = 0
+		if not stepped_already:
+			step_active_transition(dt, Vector2(-1.0 if facing_right else 1.0, 0.0))
+			_transition_stepped_frame = false
+		if turning:
+			var turn_arr: Array = _get_clip(active_turn_clip)
+			if not turn_arr.is_empty():
+				sprite.position = transition_subpixel_offset
+				sprite.offset = Vector2(0.0, feet_offset_y)
 				sprite.scale = Vector2(display_scale if facing_right else -display_scale, display_scale)
-			else:
-				sprite.texture = turn_arr[tidx]
+				sprite.texture = turn_arr[clampi(int(turn_clock), 0, turn_arr.size() - 1)]
 				return
-		else:
-			set_facing(pending_turn_face)
 
-	# Smooth idle -> walk step-out transition (hands drop off waist, lean forward, first step -> exact walk F00!)
+	# Smooth idle -> walk step-out transition (`walk_start`) with exact sub-pixel residual!
 	if starting_walk and current_state == "walk":
-		var ws_arr: Array = _get_clip("walk_start")
-		if not ws_arr.is_empty():
-			sprite.position = Vector2.ZERO
-			sprite.offset = Vector2(0.0, feet_offset_y)
-			sprite.scale = Vector2(display_scale if facing_right else -display_scale, display_scale)
-			var prev_ws := int(walk_start_clock)
-			walk_start_clock += dt * WALK_START_FPS
-			var ws_idx := int(walk_start_clock)
-			if (prev_ws < 14 and ws_idx >= 14) or (prev_ws < 34 and ws_idx >= 34):
-				footstep_hit.emit(global_position)
-			if ws_idx >= ws_arr.size():
-				starting_walk = false
-				walk_start_clock = 0.0
-				var w_sz := maxi(1, _get_clip("walk").size())
-				var exit_f := clampi(walk_start_exit_walk_frame, 0, w_sz - 1)
-				walk_frame_idx = exit_f
-				if exit_f > 0 and exit_f < walk_cum_u.size():
-					walk_dist_accum = walk_cum_u[exit_f] * walk_stride_px
-				else:
-					walk_dist_accum = 0.0
-			else:
-				sprite.texture = ws_arr[ws_idx]
+		if not stepped_already:
+			step_active_transition(dt, Vector2(1.0 if facing_right else -1.0, 0.0))
+			_transition_stepped_frame = false
+		if starting_walk:
+			var ws_arr: Array = _get_clip("walk_start")
+			if not ws_arr.is_empty():
+				sprite.position = transition_subpixel_offset
+				sprite.offset = Vector2(0.0, feet_offset_y)
+				sprite.scale = Vector2(display_scale if facing_right else -display_scale, display_scale)
+				sprite.texture = ws_arr[clampi(int(walk_start_clock), 0, ws_arr.size() - 1)]
 				return
-		else:
-			starting_walk = false
 
-	# Smooth dual-phase walk -> idle deceleration step (`walk_stop_L` from walk[0] OR `walk_stop_R` from walk[half]!)
+	# Smooth dual-phase walk -> idle deceleration step (`walk_stop_L` / `walk_stop_R`) with exact sub-pixel residual!
 	if stopping_walk and current_state == "idle":
-		var wp_arr: Array = _get_clip(walk_stop_clip)
-		if not wp_arr.is_empty():
-			sprite.position = Vector2.ZERO
-			sprite.offset = Vector2(0.0, feet_offset_y)
-			sprite.scale = Vector2(display_scale if facing_right else -display_scale, display_scale)
-			var prev_wp := int(walk_stop_clock)
-			var w_fps := 35.0 if walk_stop_clip == "walk_stop_R" else WALK_STOP_FPS
-			walk_stop_clock += dt * w_fps
-			var wp_idx := int(walk_stop_clock)
-			var step_f := 10 if walk_stop_clip == "walk_stop_R" else 8
-			if prev_wp < step_f and wp_idx >= step_f:
-				footstep_hit.emit(global_position)
-			if wp_idx >= wp_arr.size():
-				stopping_walk = false
-				walk_stop_clock = 0.0
-				clock = 0.0
-			else:
-				sprite.texture = wp_arr[wp_idx]
+		if not stepped_already:
+			step_active_transition(dt, Vector2(1.0 if facing_right else -1.0, 0.0))
+			_transition_stepped_frame = false
+		if stopping_walk:
+			var wp_arr: Array = _get_clip(walk_stop_clip)
+			if not wp_arr.is_empty():
+				sprite.position = transition_subpixel_offset
+				sprite.offset = Vector2(0.0, feet_offset_y)
+				sprite.scale = Vector2(display_scale if facing_right else -display_scale, display_scale)
+				sprite.texture = wp_arr[clampi(int(walk_stop_clock), 0, wp_arr.size() - 1)]
 				return
-		else:
-			stopping_walk = false
 
 	sprite.offset = Vector2(0.0, feet_offset_y)
 	sprite.scale = Vector2(display_scale if facing_right else -display_scale, display_scale)

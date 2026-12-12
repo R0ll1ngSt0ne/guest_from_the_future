@@ -33,6 +33,8 @@ Run ALL four automated checks after every asset/script/doc batch:
    `python tools/audit_scene_masks.py` (`MASK_AUDIT_PASS`) AND `python tools/audit_living_scene.py --spec <spec.json>` (`LIVING_SCENE_AUDIT_PASS` — enforces `64×64` tile loop seams `<= 2.5 RGB`, static exposure drift `<= 1.5 RGB`, `0.00 px` held-frame shoe slide, tight-bbox layer alignment, monotonic Z-order physics, real spatial vegetation displacement `>= 1.5 px`, and true-scale cleaned distant crowds). NEVER rely on full-frame averages that hide local brightness jumps or `0 px` I2V shimmer!
 4. **Agent Rules & Skills Size Hygiene:**
    `python tools/audit_agent_config.py` (`AGENT_CONFIG_PASS` — enforces `AGENTS.md <= 18 KB`, every `SKILL.md <= 16 KB / 350 lines`, valid frontmatter, and zero unrouted skills).
+5. **Mandatory Sub-Pixel Grounding & Anti-Stutter Gate (`python tools/audit_live_grounding.py`):**
+   ALWAYS run `python tools/audit_live_grounding.py` (verifying calibrated FFT `cum_u`/`cum_px` on EVERY loop and moving transition clip + stationary idle lock) AND run `--video <60fps_demo.mp4> --windows ...` on live Godot Vulkan 60 FPS video after ANY locomotion/turn/transition edit to prove `|sole_vx| <= 26 px/s` and `60Hz_jitter <= 1.50 px` (`LIVE_GROUNDING_AUDIT_PASS`). NEVER ship or preview without passing this gate!
 
 ## Stage D — Native `1920x1080` Live Vulkan `--qa-capture` & ChatGPT Pro (`gpt-6.1-terra`) Gate
 - ALWAYS capture at **native `1920x1080`** (`--resolution 1920x1080 -- --qa-capture`, NEVER `1280x720`).

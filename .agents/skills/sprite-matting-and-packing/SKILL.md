@@ -40,9 +40,9 @@ Always start from `tools/game_pipeline.py:chroma_key_and_despill()` (Luma-Guided
   - **FORBIDDEN:** NEVER crop per-frame `(x0..x1, y0..y1)` before resizing, NEVER pin `cy = feet_y - nh` (yanks planted shoes vertically by `±8 px` whenever the swing foot dips!), and NEVER snap `cx` to integer pixels or dynamically re-scale individual frames.
 - **Stationary Standing/Seated Clips (`--mode stationary`):**
   - Run bottom-18% planted-shoe sub-pixel FFT lock (`lock_stationary_feet_fft`) to hold shoe drift `< 0.15 px` while keeping 100% of natural breathing, weight shift, and blink.
-- **Locomotion Clips (`--mode locomotion`):**
-  - Run lower-sole-band sub-pixel FFT (`calibrate_sole_only_fft`, strictly below ankle crossover `y = 868..962` so crossing ankles never merge blobs) to produce outlier-free `*_root_motion.json` (`cum_u` + true `stride_px` at exact `display_scale`), and inspect the generated **12-frame Red-Stake Sub-Pixel Grounding Ruler** (`--ruler-out`) proving `0.00 px` stance slip and vertical bob BEFORE packing.
-  - **Engine Parity:** Keep `OmniActor.gd` nearest-frame `_lookup_cum_u_nearest()` + fractional residual `walk_subpixel_offset` synced 1:1 into `ProjectedShadow2D.gd` (`src.position * actor_scale`) so `60–144 Hz` rendering never creates `24 Hz` sawtooth foot jitter.
+- **Locomotion & Moving Transition Clips (`--mode locomotion` AND `--mode transition`):**
+  - Run lower-sole-band sub-pixel FFT (`calibrate_sole_only_fft` for loops `walk`/`run`/`tiptoe` -> `cum_u`; `calibrate_transition_sole_fft` for ALL moving non-looping transitions `walk_start`, `turn_to_walk`, `walk_turn`, `walk_stop_L`, `walk_stop_R` -> `cum_px`), NEVER hand-guess smoothstep speeds with `sprite.position = Vector2.ZERO`, and inspect EVERY generated **12-frame Red-Stake Sub-Pixel Grounding Ruler** (`--ruler-out`) proving `0.00 px` stance slip BEFORE packing.
+  - **Engine Parity & Hard Gate:** Drive ALL loops (`walk_subpixel_offset`) AND ALL moving transitions (`step_active_transition` + `transition_subpixel_offset`) with atomic fractional sub-pixel residual rendering synced 1:1 into `ProjectedShadow2D.gd` (`src.position * actor_scale`), and ALWAYS run `python tools/audit_live_grounding.py` (`LIVE_GROUNDING_AUDIT_PASS`).
   - **Turning clips:** NEVER apply per-frame `median(bxs)` recentering.
   - **Waist-up / behind-counter NPCs:** Use pure constant Frame-0 transform (no FFT over moving hands/props) and include **20–25% extra lower torso** extending below `*_fg_*.png`.
 - **World-Space Cutscenes (`omni_cutscenes/*`):**

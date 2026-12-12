@@ -285,6 +285,175 @@ def calibrate_sole_only_fft(
     }
 
 
+def calibrate_transition_sole_fft(
+    placed: list[np.ndarray],
+    facing_dir: int = 1,
+    move_start: int = 0,
+    move_end: int = -1,
+    display_scale: float = 0.52381,
+    fps: float = 24.0,
+    ruler_out: Path | None = None,
+) -> dict:
+    """Calibrate exact per-frame planted-sole displacement `cum_px` for non-looping transitions
+    (`walk_start`, `turn_to_walk`, `walk_turn`, `walk_stop_L`, `walk_stop_R`) so Godot renders
+    0.00 px foot-slide AND 0.00 px 60/144Hz sawtooth jitter across EVERY transition clip!
+    """
+    n_frames = len(placed)
+    m_end = (n_frames - 1) if move_end < 0 else min(n_frames - 1, move_end)
+    m_start = max(0, min(m_end, move_start))
+    band_y0, band_y1 = 865, 962
+    raw_dx: list[float | None] = [None] * (n_frames - 1)
+    stance_info: list[list[tuple[float, int, int, int, int]]] = []
+
+    for arr in placed:
+        ys_all, _ = np.where(arr[band_y0:band_y1, :, 3] > 75)
+        if ys_all.size < 80:
+            stance_info.append([])
+            continue
+        y_bot = int(ys_all.max()) + band_y0
+        sole_y0 = max(band_y0, y_bot - 36)
+        lbl, nb = ndimage.label(arr[sole_y0:band_y1, :, 3] > 75)
+        cands = []
+        for cid in range(1, nb + 1):
+            cy, cx = np.where(lbl == cid)
+            if len(cx) < 100:
+                continue
+            ymax_c = sole_y0 + int(cy.max())
+            scx = float(np.median(cx[cy >= (int(cy.max()) - 12)]))
+            cands.append((scx, len(cx), ymax_c, int(cx.min()), int(cx.max())))
+        stance_info.append(cands)
+
+    for k in range(m_start, m_end):
+        fa, fb = placed[k], placed[k + 1]
+        best = None
+        for cxa, _, ya, xa0_r, xa1_r in sorted(stance_info[k], key=lambda b: (-b[2], -b[1]))[:2]:
+            xa0, xa1 = max(0, xa0_r - 14), min(CW, xa1_r + 14)
+            if xa1 - xa0 < 36:
+                continue
+            py0, py1 = max(band_y0, ya - 44), min(CH, ya + 12)
+            pa = fa[py0:py1, xa0:xa1]
+            ga = (0.299 * pa[:, :, 0] + 0.587 * pa[:, :, 1] + 0.114 * pa[:, :, 2]) * (pa[:, :, 3] > 60)
+            ga_hp = ga - ndimage.gaussian_filter(ga, sigma=2.2)
+            ga_norm = float(np.linalg.norm(ga_hp))
+            if ga_norm < 1e-3:
+                continue
+            best_sh = None
+            for sh in range(-4, 52, 2):
+                sx = -facing_dir * sh
+                xb0, xb1 = xa0 + sx, xa1 + sx
+                if xb0 < 0 or xb1 > CW:
+                    continue
+                pb = fb[py0:py1, xb0:xb1]
+                gb = (0.299 * pb[:, :, 0] + 0.587 * pb[:, :, 1] + 0.114 * pb[:, :, 2]) * (pb[:, :, 3] > 60)
+                gb_hp = gb - ndimage.gaussian_filter(gb, sigma=2.2)
+                ncc0 = float(np.sum(ga_hp * gb_hp) / (ga_norm * (np.linalg.norm(gb_hp) + 1e-6)))
+                if best_sh is None or ncc0 > best_sh[0]:
+                    best_sh = (ncc0, sh)
+            if best_sh is None:
+                continue
+            sh0 = best_sh[1]
+            sx0 = -facing_dir * sh0
+            pb = fb[py0:py1, xa0 + sx0 : xa1 + sx0]
+            gb = (0.299 * pb[:, :, 0] + 0.587 * pb[:, :, 1] + 0.114 * pb[:, :, 2]) * (pb[:, :, 3] > 60)
+            gb_hp = gb - ndimage.gaussian_filter(gb, sigma=2.2)
+            sub_dx, sub_dy = gp.phase_shift_subpixel(gb_hp, ga_hp)
+            if abs(sub_dx) > 7.0 or abs(sub_dy) > 6.0:
+                continue
+            gb_al = ndimage.shift(gb_hp, (sub_dy, sub_dx), order=1, mode="constant", cval=0.0)
+            ncc = float(np.sum(ga_hp * gb_al) / (ga_norm * (np.linalg.norm(gb_al) + 1e-6)))
+            # phase_shift_subpixel(gb, ga) aligns gb -> ga; if facing=+1, shoe moved LEFT by (sh0 + sub_dx)
+            tot_dx = float(sh0 + facing_dir * sub_dx)
+            if not (-2.0 <= tot_dx <= 54.0):
+                continue
+            score = ncc * 3.0 + (ya - 920.0) * 0.03
+            if best is None or score > best[0]:
+                best = (score, max(0.0, tot_dx), ncc)
+        if best is not None and best[2] >= 0.42:
+            raw_dx[k] = best[1]
+
+    # Interpolate brief crossover gaps linearly strictly inside [m_start, m_end), zero outside!
+    valid_idxs = [k for k in range(m_start, m_end) if raw_dx[k] is not None]
+    dx_atlas = np.zeros(n_frames - 1, dtype=np.float64)
+    if valid_idxs:
+        # Reject extreme isolated spikes (> 1.65x local median of moving frames)
+        moving_vals = [raw_dx[k] for k in valid_idxs if raw_dx[k] > 2.5]
+        med_v = float(np.median(moving_vals)) if moving_vals else 16.0
+        clean_idxs = [k for k in valid_idxs if raw_dx[k] <= med_v * 1.65]
+        if not clean_idxs:
+            clean_idxs = valid_idxs
+        clean_vals = [raw_dx[k] for k in clean_idxs]
+        xs_eval = np.arange(m_start, m_end, dtype=np.float64)
+        interp_vals = np.interp(xs_eval, np.array(clean_idxs, dtype=np.float64), np.array(clean_vals, dtype=np.float64))
+        smooth_vals = ndimage.gaussian_filter1d(interp_vals, sigma=0.75, mode="nearest")
+        dx_atlas[m_start:m_end] = np.maximum(0.0, smooth_vals)
+
+    cum_atlas = np.concatenate([[0.0], np.cumsum(dx_atlas)])
+    cum_world = cum_atlas * display_scale
+
+    if ruler_out is not None and m_end > m_start + 3:
+        _render_transition_red_stake_ruler(placed, stance_info, cum_atlas, facing_dir, m_start, m_end, ruler_out)
+
+    return {
+        "mode": "transition",
+        "frame_count": n_frames,
+        "canvas_size": [CW, CH],
+        "native_fps": fps,
+        "display_scale": round(display_scale, 5),
+        "facing_dir": int(facing_dir),
+        "move_start_frame": int(m_start),
+        "move_end_frame": int(m_end),
+        "total_sprite_px": round(float(cum_atlas[-1]), 2),
+        "total_world_px": round(float(cum_world[-1]), 2),
+        "valid_sole_pairs": len(valid_idxs),
+        "method": "subpixel_fft_shoe_texture_transition",
+        "cum_px": [round(float(v), 3) for v in cum_world],
+    }
+
+
+def _render_transition_red_stake_ruler(
+    placed: list[np.ndarray],
+    stance_info: list[list[tuple[float, int, int, int, int]]],
+    cum_atlas: np.ndarray,
+    facing_dir: int,
+    m_start: int,
+    m_end: int,
+    out_path: Path,
+) -> None:
+    pw, ph = 220, 220
+    span = m_end - m_start
+    row_starts = [m_start + min(3, span // 4), m_start + max(4, span // 2)]
+    ruler = Image.new("RGB", (pw * 12, ph * len(row_starts) + 24 * len(row_starts)), (24, 24, 30))
+    dr = ImageDraw.Draw(ruler)
+    for row_i, sf in enumerate(row_starts):
+        sf = max(0, min(len(placed) - 1, sf))
+        if not stance_info[sf]:
+            continue
+        c0 = sorted(stance_info[sf], key=lambda b: (-b[2], -b[1]))[0]
+        # World X of planted shoe at frame sf: facing_dir * cum_atlas[sf] + c0[0]
+        stake_wx = facing_dir * float(cum_atlas[sf]) + c0[0]
+        y_floor = c0[2]
+        y_off = 24 + row_i * (ph + 24)
+        dr.text((8, y_off - 18), f"TRANSITION F{sf:02d}.. (facing={facing_dir:+d}) — Red Stake={stake_wx:.1f}", fill=(255, 240, 120))
+        yy, xx = np.mgrid[0:ph, 0:pw].astype(np.float64)
+        for col_i in range(12):
+            fi = min(len(placed) - 1, sf + col_i)
+            sx_in_spr = stake_wx - facing_dir * float(cum_atlas[fi])
+            shift_x, shift_y = (pw * 0.5) - sx_in_spr, (ph - 40.0) - y_floor
+            arr = placed[fi]
+            a = arr[:, :, 3].astype(np.float32) / 255.0
+            bg = np.full((ph, pw, 3), [52, 56, 66], dtype=np.float32)
+            ap = np.clip(ndimage.map_coordinates(a, [yy - shift_y, xx - shift_x], order=1, mode="constant", cval=0.0), 0.0, 1.0)
+            for c in range(3):
+                cp = ndimage.map_coordinates(arr[:, :, c].astype(np.float32), [yy - shift_y, xx - shift_x], order=1, mode="constant", cval=0.0)
+                bg[:, :, c] = cp * ap + bg[:, :, c] * (1.0 - ap)
+            ruler.paste(Image.fromarray(np.clip(bg, 0, 255).astype(np.uint8)), (col_i * pw, y_off))
+            dr.line([(col_i * pw + pw // 2, y_off), (col_i * pw + pw // 2, y_off + ph)], fill=(255, 45, 45), width=1)
+            dr.line([(col_i * pw, y_off + ph - 40), (col_i * pw + pw, y_off + ph - 40)], fill=(0, 230, 255), width=1)
+            dr.text((col_i * pw + 4, y_off + 4), f"F{fi:02d}", fill=(255, 240, 120))
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    ruler.save(out_path, "PNG")
+
+
 def _render_red_stake_ruler(
     placed: list[np.ndarray],
     stance_info: list[list[tuple[float, int, int, int, int]]],
@@ -350,11 +519,15 @@ def save_and_pack_clip(out_dir: Path, frames: list[np.ndarray], pack: bool, meta
 
 def main() -> None:
     ap = argparse.ArgumentParser(description="Canonical Sub-Pixel Character Foot Grounding & Locomotion Calibrator")
-    ap.add_argument("--mode", choices=["stationary", "locomotion"], required=True)
-    ap.add_argument("--mp4", type=Path, required=True, help="Raw un-keyed chroma-key Gemini Omni MP4")
+    ap.add_argument("--mode", choices=["stationary", "locomotion", "transition"], required=True)
+    ap.add_argument("--mp4", type=Path, default=None, help="Raw un-keyed chroma-key Gemini Omni MP4")
+    ap.add_argument("--from-atlas", action="store_true", help="Calibrate root_motion directly from existing packed atlas.json in --out-dir")
     ap.add_argument("--out-dir", type=Path, required=True, help="Target clip folder (e.g. godot_project/assets/omni_alisa/walk)")
     ap.add_argument("--fps", type=float, default=24.0)
     ap.add_argument("--frames", type=int, default=0, help="Optional trim frame count (0 = keep all)")
+    ap.add_argument("--facing-dir", type=int, choices=[-1, 1], default=1, help="Transition movement direction (+1 right, -1 left)")
+    ap.add_argument("--move-start", type=int, default=0, help="First moving frame index for --mode transition")
+    ap.add_argument("--move-end", type=int, default=-1, help="Last moving frame index for --mode transition (-1 = end)")
     ap.add_argument("--key-color", choices=["green", "blue"], default="green")
     ap.add_argument("--green-wardrobe", action="store_true")
     ap.add_argument("--display-scale", type=float, default=0.52381)
@@ -363,19 +536,59 @@ def main() -> None:
     ap.add_argument("--pack", action="store_true", help="Pack into BC7-ready atlas_*.png + atlas.json in-place")
     args = ap.parse_args()
 
-    matted = extract_matted_mp4(args.mp4, args.fps, args.key_color, args.green_wardrobe, args.frames)
-    sc, cx, fy = compute_studio_camera_anchor(matted)
-    placed = [premult_affine_place(m, sc, cx, fy) for m in matted]
-    print(f"[STUDIO ANCHOR] {args.out_dir.name}: {len(placed)}f | scale={sc:.4f}, src_cx={cx:.1f}, src_feet_y={fy:.1f}")
+    if args.from_atlas:
+        meta = json.loads((args.out_dir / "atlas.json").read_text(encoding="utf-8"))
+        pages = [Image.open(args.out_dir / p).convert("RGBA") for p in meta["pages"]]
+        ow, oh = int(meta.get("orig_w", CW)), int(meta.get("orig_h", CH))
+        placed = []
+        for fd in meta["frames"]:
+            c = Image.new("RGBA", (ow, oh), (0, 0, 0, 0))
+            c.paste(pages[fd["p"]].crop((fd["x"], fd["y"], fd["x"] + fd["w"], fd["y"] + fd["h"])), (fd["ox"], fd["oy"]))
+            placed.append(np.array(c))
+    else:
+        if args.mp4 is None:
+            raise SystemExit("ERROR: --mp4 is required unless --from-atlas is set.")
+        matted = extract_matted_mp4(args.mp4, args.fps, args.key_color, args.green_wardrobe, args.frames)
+        sc, cx, fy = compute_studio_camera_anchor(matted)
+        placed = [premult_affine_place(m, sc, cx, fy) for m in matted]
+        print(f"[STUDIO ANCHOR] {args.out_dir.name}: {len(placed)}f | scale={sc:.4f}, src_cx={cx:.1f}, src_feet_y={fy:.1f}")
 
     if args.mode == "stationary":
         locked, dx_sp, dy_sp = lock_stationary_feet_fft(placed, loop=True)
         print(f"[STATIONARY FFT LOCK] post-lock shoe drift: dx_span={dx_sp:.3f}px, dy_span={dy_sp:.3f}px")
         save_and_pack_clip(args.out_dir, locked, pack=args.pack)
+    elif args.mode == "transition":
+        rm = calibrate_transition_sole_fft(
+            placed,
+            facing_dir=args.facing_dir,
+            move_start=args.move_start,
+            move_end=args.move_end,
+            display_scale=args.display_scale,
+            fps=args.fps,
+            ruler_out=args.ruler_out,
+        )
+        print(
+            f"[TRANSITION SOLE FFT] {args.out_dir.name}: total_world={rm['total_world_px']}px "
+            f"(sprite={rm['total_sprite_px']}px, active={rm['move_start_frame']}..{rm['move_end_frame']}, "
+            f"valid={rm['valid_sole_pairs']}/{max(1, rm['move_end_frame'] - rm['move_start_frame'])})"
+        )
+        out_json = args.out_dir / (args.meta_name if args.meta_name != "walk_root_motion.json" else f"{args.out_dir.name}_root_motion.json")
+        if args.from_atlas:
+            out_json.write_text(json.dumps(rm, indent=2), encoding="utf-8")
+        else:
+            save_and_pack_clip(args.out_dir, placed, pack=args.pack, meta_json=(out_json.name, rm))
     else:
         rm = calibrate_sole_only_fft(placed, display_scale=args.display_scale, fps=args.fps, ruler_out=args.ruler_out)
         print(f"[LOCOMOTION SOLE FFT] stride_px={rm['stride_px']} | natural_speed={rm['recommended_speed_px_s']}px/s | valid={rm['valid_sole_pairs']}/{rm['frame_count']}")
-        save_and_pack_clip(args.out_dir, placed, pack=args.pack, meta_json=(args.meta_name, rm))
+        if args.from_atlas:
+            out_json = args.out_dir / args.meta_name
+            if out_json.exists():
+                old = json.loads(out_json.read_text(encoding="utf-8"))
+                if "footstep_frames" in old:
+                    rm["footstep_frames"] = old["footstep_frames"]
+            out_json.write_text(json.dumps(rm, indent=2), encoding="utf-8")
+        else:
+            save_and_pack_clip(args.out_dir, placed, pack=args.pack, meta_json=(args.meta_name, rm))
 
 
 if __name__ == "__main__":
