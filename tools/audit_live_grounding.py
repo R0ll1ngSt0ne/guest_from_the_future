@@ -37,6 +37,7 @@ if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 import game_pipeline as gp  # noqa: E402
 import reground_actor_clips as rg  # noqa: E402
+import stationary_foot_lock as sfl  # noqa: E402
 
 LOOP_LOCOMOTION_CLIPS = {"walk", "run", "tiptoe", "walk_shout", "walk_back_scared"}
 TRANSITION_MOVING_CLIPS = {"walk_start", "turn_to_walk", "walk_turn", "walk_stop_L", "walk_stop_R"}
@@ -69,12 +70,13 @@ def audit_actor_atlases() -> list[str]:
         dscale = float(cfg.get("display_scale", 0.52381))
         print(f"=== ATLAS GROUNDING AUDIT: {actor_dir.name} (display_scale={dscale}) ===")
 
-        # Reference idle_calm[0] for stationary lock check
+        # Reference idle_calm[0] for full-frame dual-shoe stationary lock & transition seam checks
         ic_dir = actor_dir / "idle_calm"
-        ic0_ref = None
+        ic0_frame = None
         if (ic_dir / "atlas.json").exists():
             ic0_arr, _ = _load_atlas_frames(ic_dir, [0])
-            ic0_ref = ic0_arr[0][780:955, :, 3].astype(np.float32)
+            ic0_frame = ic0_arr[0]
+        clips_cfg = cfg.get("clips", {}) if isinstance(cfg.get("clips"), dict) else {}
 
         for cdir in sorted(actor_dir.iterdir()):
             if not cdir.is_dir() or not (cdir / "atlas.json").exists():
@@ -115,22 +117,49 @@ def audit_actor_atlases() -> list[str]:
                 if np.any(diffs < -0.01):
                     errors.append(f"{actor_dir.name}/{cname}: non-monotonic cum_px detected")
                     continue
+                seam_note = ""
+                if ic0_frame is not None and cname in ("walk_start", "turn_to_walk", "walk_stop_L", "walk_stop_R"):
+                    seam_idx = 0 if cname in ("walk_start", "turn_to_walk") else -1
+                    sframes, _ = _load_atlas_frames(cdir, [seam_idx])
+                    sres = sfl.measure_stationary_clip_drift(sframes, ic0_frame, planted_shoe="both")
+                    if sres["worst_px"] > 1.0:
+                        errors.append(
+                            f"{actor_dir.name}/{cname}: idle seam F{seam_idx} drifts {sres['worst_px']:.2f}px "
+                            f"({sres['worst_dx']:+.2f},{sres['worst_dy']:+.2f}) vs idle_calm[0] (> 1.00px)"
+                        )
+                    seam_note = f" | idle_seam={sres['worst_px']:.2f}px"
                 print(
                     f"  [PASS] {cname:16s} (transition): {n_frames}f | total={cum_px[-1]:.2f}px | "
-                    f"active={rm.get('move_start_frame')}..{rm.get('move_end_frame')}"
+                    f"active={rm.get('move_start_frame')}..{rm.get('move_end_frame')}{seam_note}"
                 )
 
-            elif cname.startswith("idle_") and cname != "idle_calm" and ic0_ref is not None:
+            elif cname == "turn" and ic0_frame is not None:
                 ends, _ = _load_atlas_frames(cdir, [0, -1])
-                xs = slice(200, 440) if cname == "idle_toe_tap" else slice(0, 840)
-                ref_sl = ic0_ref[:, xs]
-                dx0, dy0 = gp.phase_shift_subpixel(ends[0][780:955, xs, 3].astype(np.float32), ref_sl)
-                dx1, dy1 = gp.phase_shift_subpixel(ends[1][780:955, xs, 3].astype(np.float32), ref_sl)
-                worst = max(abs(dx0), abs(dy0), abs(dx1), abs(dy1))
-                if worst > 1.25:
-                    errors.append(f"{actor_dir.name}/{cname}: stationary shoe offset vs idle_calm[0] = {worst:.2f}px (> 1.25px)")
+                r0 = sfl.measure_stationary_clip_drift([ends[0]], ic0_frame, planted_shoe="both")
+                r1 = sfl.measure_stationary_clip_drift([ends[1][:, ::-1, :]], ic0_frame, planted_shoe="both")
+                worst = max(r0["worst_px"], r1["worst_px"])
+                if worst > 1.0:
+                    errors.append(
+                        f"{actor_dir.name}/turn: idle seams F0={r0['worst_px']:.2f}px Fend_flip={r1['worst_px']:.2f}px (> 1.00px)"
+                    )
                 else:
-                    print(f"  [PASS] {cname:16s} (stationary): F0=({dx0:+.2f},{dy0:+.2f})px F_end=({dx1:+.2f},{dy1:+.2f})px")
+                    print(f"  [PASS] {'turn':16s} (turn-seams): F0={r0['worst_px']:.2f}px F_end_flip={r1['worst_px']:.2f}px")
+
+            elif cname.startswith("idle_") and ic0_frame is not None:
+                all_frames, _ = _load_atlas_frames(cdir)
+                ccfg = clips_cfg.get(cname, {}) if isinstance(clips_cfg.get(cname), dict) else {}
+                planted = str(ccfg.get("planted_shoe", "right" if cname == "idle_toe_tap" else "both"))
+                res = sfl.measure_stationary_clip_drift(all_frames, ic0_frame, planted_shoe=planted)
+                if res["worst_px"] > 0.75:
+                    errors.append(
+                        f"{actor_dir.name}/{cname}: EVERY-FRAME dual-shoe drift vs idle_calm[0] = {res['worst_px']:.2f}px "
+                        f"at F{res['worst_frame']:02d} ({res.get('worst_side', '?')}={res['worst_dx']:+.2f},{res['worst_dy']:+.2f}) > 0.75px"
+                    )
+                else:
+                    print(
+                        f"  [PASS] {cname:16s} (stationary {n_frames:2d}f, {planted:5s}): "
+                        f"max={res['worst_px']:.2f}px @F{res['worst_frame']:02d} ({res['worst_dx']:+.2f},{res['worst_dy']:+.2f})"
+                    )
     return errors
 
 
@@ -155,6 +184,27 @@ def audit_live_video_60fps(mp4_path: Path, windows: list[tuple[str, float, float
             tm = (tb[:, :, 0] > 185) & (tb[:, :, 1] < 125) & (tb[:, :, 2] < 95) & ((tb[:, :, 0] - tb[:, :, 1]) > 75)
             _, txs = np.where(tm)
             body_xs.append(float(np.median(txs)) + 220.0 if txs.size > 40 else np.nan)
+
+        if tag.startswith("idle"):
+            # Stationary live idle gate: measure peak-to-peak sneaker shift across the ENTIRE 60fps idle window!
+            b_valid = [x for x in body_xs if not np.isnan(x)]
+            bx_med = int(round(float(np.median(b_valid)))) if b_valid else 960
+            x0, x1 = max(0, bx_med - 130), min(1920, bx_med + 130)
+            y0, y1 = 910, 995
+            ref_och = np.maximum(0.0, ims[0][y0:y1, x0:x1, 0].astype(np.float32) - ims[0][y0:y1, x0:x1, 2].astype(np.float32))
+            id_dxs, id_dys = [], []
+            for im in ims:
+                cur_och = np.maximum(0.0, im[y0:y1, x0:x1, 0].astype(np.float32) - im[y0:y1, x0:x1, 2].astype(np.float32))
+                dx, dy = sfl.unimodal_sole_shift(cur_och, ref_och, max_shift=14)
+                id_dxs.append(dx)
+                id_dys.append(dy)
+            ptp_x = float(np.ptp(id_dxs)) if id_dxs else 0.0
+            ptp_y = float(np.ptp(id_dys)) if id_dys else 0.0
+            st = "PASS" if (ptp_x <= 1.25 and ptp_y <= 1.25) else "FAIL"
+            if st == "FAIL":
+                errors.append(f"live video [{tag}]: idle sneaker ptp drift dx={ptp_x:.2f}px, dy={ptp_y:.2f}px (max 1.25px)")
+            print(f"  [{st:4s}] {tag:16s} (live idle) | sneaker_ptp_dx={ptp_x:.2f}px | sneaker_ptp_dy={ptp_y:.2f}px (n={len(ims)})")
+            continue
 
         # Measure per-frame FFT shift of the SAME planted stance shoe (skipping 1-frame stance handoff spikes > 3.5px)
         stance_dxs = []

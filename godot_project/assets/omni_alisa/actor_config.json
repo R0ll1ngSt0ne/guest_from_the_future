@@ -93,7 +93,8 @@
     },
     "idle_toe_tap": {
       "fps": 16.0,
-      "loop": true
+      "loop": true,
+      "planted_shoe": "right"
     },
     "walk": {
       "fps": 24.0,

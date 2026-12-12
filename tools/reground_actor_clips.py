@@ -17,6 +17,7 @@ Usage examples:
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import shutil
 import subprocess
@@ -32,6 +33,7 @@ TOOLS_DIR = Path(__file__).resolve().parent
 if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 import game_pipeline as gp  # noqa: E402
+import stationary_foot_lock as sfl  # noqa: E402
 
 CW, CH = 840, 990
 REF_H = 840.0
@@ -144,34 +146,21 @@ def extract_matted_mp4(
         ]
 
 
-def lock_stationary_feet_fft(placed: list[np.ndarray], loop: bool = True) -> tuple[list[np.ndarray], float, float]:
-    """Bottom-18% planted-shoe sub-pixel FFT lock for stationary standing clips (idle/talk)."""
-
-    def _shoe_hp(arr: np.ndarray) -> np.ndarray:
-        patch = arr[790:956, 200:640]
-        g = (0.299 * patch[:, :, 0] + 0.587 * patch[:, :, 1] + 0.114 * patch[:, :, 2]) * (patch[:, :, 3] > 60)
-        return g - ndimage.gaussian_filter(g, sigma=2.2)
-
-    ref_hp = _shoe_hp(placed[0])
-    dxs, dys = [], []
-    for arr in placed:
-        dx, dy = gp.phase_shift_subpixel(_shoe_hp(arr), ref_hp)
-        dxs.append(float(np.clip(dx, -6.0, 6.0)))
-        dys.append(float(np.clip(dy, -6.0, 6.0)))
-    mode = "wrap" if loop else "nearest"
-    dxs_s = ndimage.gaussian_filter1d(np.array(dxs, dtype=np.float64), sigma=0.5, mode=mode)
-    dys_s = ndimage.gaussian_filter1d(np.array(dys, dtype=np.float64), sigma=0.5, mode=mode)
-    dxs_s -= dxs_s[0]
-    dys_s -= dys_s[0]
-    locked = [premult_shift_rgba(placed[k], float(dxs_s[k]), float(dys_s[k])) for k in range(len(placed))]
-
-    ref_hp2 = _shoe_hp(locked[0])
-    post_dx, post_dy = [], []
-    for arr in locked:
-        dx, dy = gp.phase_shift_subpixel(_shoe_hp(arr), ref_hp2)
-        post_dx.append(dx)
-        post_dy.append(dy)
-    return locked, float(max(post_dx) - min(post_dx)), float(max(post_dy) - min(post_dy))
+def lock_stationary_feet_fft(
+    placed: list[np.ndarray],
+    loop: bool = True,
+    ref_frame: np.ndarray | None = None,
+    planted_shoe: str = "both",
+) -> tuple[list[np.ndarray], float, float]:
+    """Delegate to unimodal dual-shoe stationary foot lock (`stationary_foot_lock.py`)."""
+    del loop
+    return sfl.lock_stationary_feet_dual_ncc(
+        placed,
+        premult_shift_fn=premult_shift_rgba,
+        prime_halo_fn=_prime_halo_rgb,
+        ref_frame=ref_frame,
+        planted_shoe=planted_shoe,
+    )
 
 
 def calibrate_sole_only_fft(
@@ -496,6 +485,7 @@ def _render_red_stake_ruler(
 
 def save_and_pack_clip(out_dir: Path, frames: list[np.ndarray], pack: bool, meta_json: tuple[str, dict] | None = None) -> None:
     """Overwrite frames/atlases in-place (Windows-safe, no rmtree on live Godot folders), preserving speech_anchor."""
+    out_dir = out_dir.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     aj = out_dir / "atlas.json"
     old_sa = json.loads(aj.read_text(encoding="utf-8")).get("speech_anchor") if aj.exists() else None
@@ -519,10 +509,11 @@ def save_and_pack_clip(out_dir: Path, frames: list[np.ndarray], pack: bool, meta
 
 def main() -> None:
     ap = argparse.ArgumentParser(description="Canonical Sub-Pixel Character Foot Grounding & Locomotion Calibrator")
-    ap.add_argument("--mode", choices=["stationary", "locomotion", "transition"], required=True)
+    ap.add_argument("--mode", choices=["stationary", "locomotion", "transition", "rigid"], default="stationary")
+    ap.add_argument("--batch-stationary-actor", type=Path, default=None, help="Re-ground EVERY idle_* clip of an actor dir (locks idle_calm first, then all idle_* against idle_calm[0])")
     ap.add_argument("--mp4", type=Path, default=None, help="Raw un-keyed chroma-key Gemini Omni MP4")
     ap.add_argument("--from-atlas", action="store_true", help="Calibrate root_motion directly from existing packed atlas.json in --out-dir")
-    ap.add_argument("--out-dir", type=Path, required=True, help="Target clip folder (e.g. godot_project/assets/omni_alisa/walk)")
+    ap.add_argument("--out-dir", type=Path, default=None, help="Target clip folder (e.g. godot_project/assets/omni_alisa/walk)")
     ap.add_argument("--fps", type=float, default=24.0)
     ap.add_argument("--frames", type=int, default=0, help="Optional trim frame count (0 = keep all)")
     ap.add_argument("--facing-dir", type=int, choices=[-1, 1], default=1, help="Transition movement direction (+1 right, -1 left)")
@@ -533,18 +524,58 @@ def main() -> None:
     ap.add_argument("--display-scale", type=float, default=0.52381)
     ap.add_argument("--meta-name", type=str, default="walk_root_motion.json")
     ap.add_argument("--ruler-out", type=Path, default=None)
+    ap.add_argument("--ref-atlas", type=Path, default=None, help="Optional reference clip dir (e.g. idle_calm) to lock frame[0] shoes against")
+    ap.add_argument("--planted-shoe", choices=["both", "left", "right"], default="both", help="Which shoe(s) stay planted during stationary idle")
+    ap.add_argument("--rigid-shift", type=str, default="", help="Optional constant sub-pixel 'dx,dy' shift applied uniformly to all frames")
     ap.add_argument("--pack", action="store_true", help="Pack into BC7-ready atlas_*.png + atlas.json in-place")
     args = ap.parse_args()
 
-    if args.from_atlas:
-        meta = json.loads((args.out_dir / "atlas.json").read_text(encoding="utf-8"))
-        pages = [Image.open(args.out_dir / p).convert("RGBA") for p in meta["pages"]]
+    def _load_atlas(cdir: Path) -> list[np.ndarray]:
+        meta = json.loads((cdir / "atlas.json").read_text(encoding="utf-8"))
+        pages = [Image.open(cdir / p).convert("RGBA") for p in meta["pages"]]
         ow, oh = int(meta.get("orig_w", CW)), int(meta.get("orig_h", CH))
-        placed = []
+        out = []
         for fd in meta["frames"]:
             c = Image.new("RGBA", (ow, oh), (0, 0, 0, 0))
             c.paste(pages[fd["p"]].crop((fd["x"], fd["y"], fd["x"] + fd["w"], fd["y"] + fd["h"])), (fd["ox"], fd["oy"]))
-            placed.append(np.array(c))
+            out.append(np.array(c))
+        return out
+
+    if args.batch_stationary_actor is not None:
+        adir = args.batch_stationary_actor
+        cfg_p = adir / "actor_config.json"
+        clips_cfg = json.loads(cfg_p.read_text(encoding="utf-8")).get("clips", {}) if cfg_p.exists() else {}
+        ic_dir = adir / "idle_calm"
+        if not (ic_dir / "atlas.json").exists():
+            raise SystemExit(f"ERROR: {ic_dir / 'atlas.json'} not found")
+        ic_frames = _load_atlas(ic_dir)
+        ic_locked, mdx, mdy = lock_stationary_feet_fft(ic_frames, loop=True, ref_frame=ic_frames[0], planted_shoe="both")
+        print(f"[BATCH DUAL-SHOE LOCK] idle_calm ({len(ic_locked)}f, both): worst dx={mdx:.3f}px, dy={mdy:.3f}px")
+        save_and_pack_clip(ic_dir, ic_locked, pack=args.pack)
+        ref_f = ic_locked[0]
+        other_dirs = [
+            cdir for cdir in sorted(adir.iterdir())
+            if cdir.is_dir() and cdir.name.startswith("idle_") and cdir.name != "idle_calm" and (cdir / "atlas.json").exists()
+        ]
+
+        def _proc_idle(cdir: Path) -> str:
+            ccfg = clips_cfg.get(cdir.name, {}) if isinstance(clips_cfg.get(cdir.name), dict) else {}
+            ps = str(ccfg.get("planted_shoe", "right" if cdir.name == "idle_toe_tap" else "both"))
+            fs = _load_atlas(cdir)
+            lk, dx, dy = lock_stationary_feet_fft(fs, loop=True, ref_frame=ref_f, planted_shoe=ps)
+            save_and_pack_clip(cdir, lk, pack=args.pack)
+            return f"[BATCH DUAL-SHOE LOCK] {cdir.name:18s} ({len(lk):2d}f, {ps:5s}): worst dx={dx:.3f}px, dy={dy:.3f}px"
+
+        with ThreadPoolExecutor(max_workers=6) as ex:
+            for line in ex.map(_proc_idle, other_dirs):
+                print(line)
+        return
+
+    if args.out_dir is None:
+        raise SystemExit("ERROR: --out-dir is required unless --batch-stationary-actor is set.")
+
+    if args.from_atlas:
+        placed = _load_atlas(args.out_dir)
     else:
         if args.mp4 is None:
             raise SystemExit("ERROR: --mp4 is required unless --from-atlas is set.")
@@ -553,9 +584,24 @@ def main() -> None:
         placed = [premult_affine_place(m, sc, cx, fy) for m in matted]
         print(f"[STUDIO ANCHOR] {args.out_dir.name}: {len(placed)}f | scale={sc:.4f}, src_cx={cx:.1f}, src_feet_y={fy:.1f}")
 
-    if args.mode == "stationary":
-        locked, dx_sp, dy_sp = lock_stationary_feet_fft(placed, loop=True)
-        print(f"[STATIONARY FFT LOCK] post-lock shoe drift: dx_span={dx_sp:.3f}px, dy_span={dy_sp:.3f}px")
+    if args.rigid_shift.strip():
+        sdx, sdy = [float(v) for v in args.rigid_shift.split(",")]
+        placed = [premult_shift_rgba(f, sdx, sdy) for f in placed]
+        print(f"[RIGID SHIFT] {args.out_dir.name}: applied uniform ({sdx:+.2f}, {sdy:+.2f})px across {len(placed)}f")
+
+    if args.mode == "rigid":
+        save_and_pack_clip(args.out_dir, placed, pack=args.pack)
+    elif args.mode == "stationary":
+        ref_frame = None
+        if args.ref_atlas is not None and (args.ref_atlas / "atlas.json").exists():
+            rmeta = json.loads((args.ref_atlas / "atlas.json").read_text(encoding="utf-8"))
+            rpage = Image.open(args.ref_atlas / rmeta["pages"][rmeta["frames"][0]["p"]]).convert("RGBA")
+            rfd = rmeta["frames"][0]
+            rc = Image.new("RGBA", (int(rmeta.get("orig_w", CW)), int(rmeta.get("orig_h", CH))), (0, 0, 0, 0))
+            rc.paste(rpage.crop((rfd["x"], rfd["y"], rfd["x"] + rfd["w"], rfd["y"] + rfd["h"])), (rfd["ox"], rfd["oy"]))
+            ref_frame = np.array(rc)
+        locked, max_dx, max_dy = lock_stationary_feet_fft(placed, loop=True, ref_frame=ref_frame, planted_shoe=args.planted_shoe)
+        print(f"[STATIONARY DUAL-SHOE LOCK] {args.out_dir.name} (planted={args.planted_shoe}): worst residual dx={max_dx:.3f}px, dy={max_dy:.3f}px")
         save_and_pack_clip(args.out_dir, locked, pack=args.pack)
     elif args.mode == "transition":
         rm = calibrate_transition_sole_fft(
@@ -573,7 +619,7 @@ def main() -> None:
             f"valid={rm['valid_sole_pairs']}/{max(1, rm['move_end_frame'] - rm['move_start_frame'])})"
         )
         out_json = args.out_dir / (args.meta_name if args.meta_name != "walk_root_motion.json" else f"{args.out_dir.name}_root_motion.json")
-        if args.from_atlas:
+        if args.from_atlas and not args.rigid_shift.strip():
             out_json.write_text(json.dumps(rm, indent=2), encoding="utf-8")
         else:
             save_and_pack_clip(args.out_dir, placed, pack=args.pack, meta_json=(out_json.name, rm))

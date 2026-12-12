@@ -34,7 +34,7 @@ Run ALL four automated checks after every asset/script/doc batch:
 4. **Agent Rules & Skills Size Hygiene:**
    `python tools/audit_agent_config.py` (`AGENT_CONFIG_PASS` — enforces `AGENTS.md <= 18 KB`, every `SKILL.md <= 16 KB / 350 lines`, valid frontmatter, and zero unrouted skills).
 5. **Mandatory Sub-Pixel Grounding & Anti-Stutter Gate (`python tools/audit_live_grounding.py`):**
-   ALWAYS run `python tools/audit_live_grounding.py` (verifying calibrated FFT `cum_u`/`cum_px` on EVERY loop and moving transition clip + stationary idle lock) AND run `--video <60fps_demo.mp4> --windows ...` on live Godot Vulkan 60 FPS video after ANY locomotion/turn/transition edit to prove `|sole_vx| <= 26 px/s` and `60Hz_jitter <= 1.50 px` (`LIVE_GROUNDING_AUDIT_PASS`). NEVER ship or preview without passing this gate!
+   ALWAYS run `python tools/audit_live_grounding.py` (verifying EVERY frame `0..N-1` on BOTH planted shoes independently `<= 0.75 px` across ALL `idle_*` clips including `idle_calm`, transition idle-seams `<= 1.00 px`, and calibrated FFT `cum_u`/`cum_px` on EVERY loop and moving transition clip) AND run `--video <60fps_demo.mp4> --windows ...` on live Godot Vulkan 60 FPS video covering BOTH idle (`ptp <= 1.25 px`) AND moving windows (`|sole_vx| <= 26 px/s`, `60Hz_jitter <= 1.50 px`) (`LIVE_GROUNDING_AUDIT_PASS`). NEVER ship or preview without passing this gate!
 
 ## Stage D — Native `1920x1080` Live Vulkan `--qa-capture` & ChatGPT Pro (`gpt-6.1-terra`) Gate
 - ALWAYS capture at **native `1920x1080`** (`--resolution 1920x1080 -- --qa-capture`, NEVER `1280x720`).
