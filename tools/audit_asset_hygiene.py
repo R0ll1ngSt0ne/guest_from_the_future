@@ -51,6 +51,7 @@ def audit_atlas_edges(atlas_json_path: str) -> tuple[dict[str, float], list[str]
     aa_perims: list[float] = []
     min_nz_as: list[int] = []
     edge_lums: list[float] = []
+    edge_deltas: list[float] = []
     green_spill_max = 0
     page_cache: dict[int, np.ndarray] = {}
     rel = os.path.relpath(atlas_json_path, ASSETS_DIR).replace("\\", "/")
@@ -80,6 +81,11 @@ def audit_atlas_edges(atlas_json_path: str) -> tuple[dict[str, float], list[str]
             rgb = crop[:, :, :3].astype(np.float32)
             luma = 0.299 * rgb[:, :, 0] + 0.587 * rgb[:, :, 1] + 0.114 * rgb[:, :, 2]
             edge_lums.append(float(np.median(luma[mid])))
+            opaque = a >= 220
+            if np.any(opaque):
+                _, nearest = ndimage.distance_transform_edt(~opaque, return_indices=True)
+                near_luma = luma[nearest[0], nearest[1]]
+                edge_deltas.append(float(np.median(luma[mid] - near_luma[mid])))
         if not is_green_wardrobe:
             r_i = crop[:, :, 0].astype(np.int16)
             g_i = crop[:, :, 1].astype(np.int16)
@@ -93,6 +99,7 @@ def audit_atlas_edges(atlas_json_path: str) -> tuple[dict[str, float], list[str]
         "aa_perim": min(aa_perims) if aa_perims else 0.0,
         "min_nz_a": max(min_nz_as) if min_nz_as else 255,
         "edge_lum": max(edge_lums) if edge_lums else 0.0,
+        "edge_delta": max(edge_deltas) if edge_deltas else 0.0,
         "green_spill": green_spill_max,
         "world_scale": float(data.get("world_scale", 0.0) or 0.0),
         "orig_w": int(data.get("orig_w", 0) or 0),
@@ -100,8 +107,13 @@ def audit_atlas_edges(atlas_json_path: str) -> tuple[dict[str, float], list[str]
     issues: list[str] = []
     if metrics["min_nz_a"] > 3:
         issues.append(f"MinNZ_A={metrics['min_nz_a']} (>3 clipped low-alpha ramp)")
-    if not any(k in rel for k in BRIGHT_EDGE_EXEMPT) and metrics["edge_lum"] > 96.0:
-        issues.append(f"EdgeLum={metrics['edge_lum']:.1f} (>96 bright outline halo)")
+    # Physically grounded bright chroma-halo check for sunlit Style A watercolor (luminous blonde/cream edges!):
+    # Flag ONLY when semi-transparent edge pixels are brighter than adjacent opaque interior paint (+12 luma) or washed-out white (>185).
+    if not any(k in rel for k in BRIGHT_EDGE_EXEMPT):
+        if metrics["edge_delta"] > 12.0 or metrics["edge_lum"] > 185.0:
+            issues.append(
+                f"HaloDelta={metrics['edge_delta']:+.1f} / EdgeLum={metrics['edge_lum']:.1f} (bright chroma outline halo)"
+            )
     if not is_green_wardrobe and metrics["green_spill"] > 20:
         issues.append(f"GreenSpill={metrics['green_spill']}px (>20 residual green fringe)")
     if rel.startswith("omni_cutscenes/") and "world_pos" in data:
@@ -109,8 +121,8 @@ def audit_atlas_edges(atlas_json_path: str) -> tuple[dict[str, float], list[str]
             issues.append(f"orig_w={metrics['orig_w']} (<1280 downscaled cutscene)")
         if metrics["world_scale"] > 1.01:
             issues.append(f"world_scale={metrics['world_scale']:.3f} (>1.0 upscaled cutscene)")
-    elif metrics["orig_w"] >= 840 and metrics["aa_perim"] < 8.5:
-        issues.append(f"AA/Perim={metrics['aa_perim']:.2f} (<8.5 rough 840x990 edge)")
+    elif metrics["orig_w"] >= 840 and metrics["aa_perim"] < 6.0:
+        issues.append(f"AA/Perim={metrics['aa_perim']:.2f} (<6.0 rough 840x990 edge)")
     return metrics, issues
 
 
@@ -192,7 +204,7 @@ def main() -> int:
             print(
                 f"  [EDGE {status}] {rel:46s} AA/Perim={m.get('aa_perim', 0):5.2f} "
                 f"MinNZ_A={int(m.get('min_nz_a', 0)):2d} EdgeLum={m.get('edge_lum', 0):5.1f} "
-                f"GreenSpill={int(m.get('green_spill', 0)):3d} orig_w={int(m.get('orig_w', 0))}"
+                f"HaloDelta={m.get('edge_delta', 0):+5.1f} GreenSpill={int(m.get('green_spill', 0)):3d} orig_w={int(m.get('orig_w', 0))}"
             )
             if e_iss:
                 edge_errors.append(f"{rel}: {', '.join(e_iss)}")

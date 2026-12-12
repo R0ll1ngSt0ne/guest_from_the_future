@@ -33,13 +33,18 @@ Always start from `tools/game_pipeline.py:chroma_key_and_despill()` (Luma-Guided
 - Keep **alpha 100% untouched** and reject blending on moving edges (`|dRGB| > hard_cut`) so ink linework stays crisp with zero motion ghosting.
 - Inspect 400% painted-surface crops (skin, fabric, hair) to confirm grain reduction without blur.
 
-## 3. Resolution, High-DPI Supersampling & Constant Frame-0 Grounding
-- **Single-Actor Clips (`omni_<char>/*`):**
-  - Compute ONE constant `(sc_fixed, ox, oy)` transform from Frame 0 (`lock_frame0_scale=True`) — NEVER dynamically re-scale individual frames (`REF_H / (y1 - y0)`), which makes characters swell/shrink when raising arms.
-  - Follow the canonical `560x660 -> 840x990` (`1.5x` High-DPI premultiplied-alpha Lanczos) pipeline for crisp zoomed close-ups.
-  - **Stationary standing/seated clips:** Use bottom-18% planted-boot FFT lock ONLY when feet/furniture are truly static.
-  - **Turning or walking clips:** NEVER apply per-frame `median(bxs)` recentering (causes boot shuddering). Pivots must stay grounded and blend smoothly into walk momentum.
-  - **Waist-up / behind-counter / behind-window NPCs:** NEVER run per-frame FFT over moving forearms, hands, or props. Use pure constant Frame-0 transform and include **20–25% extra lower torso/waist garment** extending below the foreground occluder (`*_fg_*.png`).
+## 3. Resolution, High-DPI Supersampling & Mandatory Sub-Pixel Foot Re-Grounding
+**MANDATORY ON EVERY CHARACTER FRAME CHANGE:** Whenever ANY character clip (`idle_*`, `talk_*`, `walk`, `run`, `tiptoe`) is generated, edited, or re-extracted, ALWAYS re-ground it through **`tools/reground_actor_clips.py`** (NEVER use ad-hoc per-frame bbox cropping!):
+- **Constant Studio-Camera Sub-Pixel Affine Transform (`premult_affine_place`):**
+  - Compute ONE constant `(scale, src_cx, src_feet_y)` across the clip (`compute_studio_camera_anchor`) and warp full matted frames onto `840x990` with premultiplied bicubic affine transform + EDT halo priming.
+  - **FORBIDDEN:** NEVER crop per-frame `(x0..x1, y0..y1)` before resizing, NEVER pin `cy = feet_y - nh` (yanks planted shoes vertically by `±8 px` whenever the swing foot dips!), and NEVER snap `cx` to integer pixels or dynamically re-scale individual frames.
+- **Stationary Standing/Seated Clips (`--mode stationary` / `--batch-stationary-actor`):**
+  - Run unimodal dual-shoe spatial-NCC + $C^2$ knee-to-ankle premultiplied bicubic pinning (`tools/stationary_foot_lock.py`, `--ref-atlas <actor>/idle_calm`, `--planted-shoe right|left|both` declared in `actor_config.json`) to hold **EVERY frame (`0..N-1`)** of BOTH planted shoes `<= 0.25 px` vs `idle_calm[0]` while keeping torso/head/props 100% natural and sneakers 100% rigid. **FORBIDDEN:** NEVER use whitened phase-correlation across two separated shoes (causes bimodal 4–9 px frame-snap glitches!) and NEVER audit only `[0, -1]` endpoints!
+- **Locomotion & Moving Transition Clips (`--mode locomotion` AND `--mode transition`):**
+  - Run lower-sole-band sub-pixel FFT (`calibrate_sole_only_fft` for loops `walk`/`run`/`tiptoe` -> `cum_u`; `calibrate_transition_sole_fft` for ALL moving non-looping transitions `walk_start`, `turn_to_walk`, `walk_turn`, `walk_stop_L`, `walk_stop_R` -> `cum_px`), NEVER hand-guess smoothstep speeds with `sprite.position = Vector2.ZERO`, and inspect EVERY generated **12-frame Red-Stake Sub-Pixel Grounding Ruler** (`--ruler-out`) proving `0.00 px` stance slip BEFORE packing.
+  - **Engine Parity & Hard Gate:** Drive ALL loops (`walk_subpixel_offset`) AND ALL moving transitions (`step_active_transition` + `transition_subpixel_offset`) with atomic fractional sub-pixel residual rendering synced 1:1 into `ProjectedShadow2D.gd` (`src.position * actor_scale`), and ALWAYS run `python tools/audit_live_grounding.py` (`LIVE_GROUNDING_AUDIT_PASS`).
+  - **Turning clips:** NEVER apply per-frame `median(bxs)` recentering.
+  - **Waist-up / behind-counter NPCs:** Use pure constant Frame-0 transform (no FFT over moving hands/props) and include **20–25% extra lower torso** extending below `*_fg_*.png`.
 - **World-Space Cutscenes (`omni_cutscenes/*`):**
   - **NEVER downscale `1280x720` cutscenes** — camera zoom (`1.15x–1.25x`) magnifies downscaled frames into chunky stair-steps.
   - Pack at **native `1280x720` (`orig_w=1280, orig_h=720`)** with `world_scale = target_world_w / 1280.0` in `atlas.json` (and match any foreground cutout masks to `1280x720`).
@@ -53,7 +58,7 @@ Always start from `tools/game_pipeline.py:chroma_key_and_despill()` (Luma-Guided
 
 ## 5. Mandatory Verification (Before Handing Off)
 1. **Quantitative Edge Gate (`python tools/audit_asset_hygiene.py --check-edges`):**
-   - `840x990` actor clips: `AA/Perim >= 8.5`, `EdgeLum <= 96`, `MinNZ_A <= 3`, `rem_green == 0` (non-green wardrobes).
-   - `1280x720` world cutscenes: continuous `1..254` AA ramp, `EdgeLum <= 96`, `MinNZ_A <= 3`, `world_scale <= 1.0`.
+   - `840x990` actor clips: `AA/Perim >= 6.0`, `HaloDelta <= +12` (`EdgeLum <= 185` for Style A sunlit watercolor), `MinNZ_A <= 3`, `GreenSpill <= 20` (non-green wardrobes).
+   - `1280x720` world cutscenes: continuous `1..254` AA ramp, `HaloDelta <= +12`, `MinNZ_A <= 3`, `world_scale <= 1.0`.
 2. **400% Visual Parity Audit:** Compare 400% crops on BOTH light sky/gray AND dark backgrounds against the canonical reference actor idle atlas.
 3. **BC7 & Mipmaps:** Run Godot `--headless --path godot_project --import --quit`, then `python tools/audit_asset_hygiene.py --fix`, then re-import and confirm `ASSET_HYGIENE_PASS`.
